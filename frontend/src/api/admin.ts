@@ -1,0 +1,112 @@
+import api from "./client";
+import type {
+  AcademicGroup,
+  AdminGroup,
+  AdminSubject,
+  AdminSubgroup,
+  AuditLogEntry,
+  LessonType,
+  Subject,
+  User
+} from "../types";
+
+export interface AdminOverview {
+  subjects: Array<AdminSubject>;
+  groups: Array<AdminGroup>;
+  subgroups: Array<AdminSubgroup>;
+  teachers: Array<User>;
+  students: Array<User>;
+}
+
+export const fetchAdminOverview = async (): Promise<AdminOverview> => {
+  const { data } = await api.get<AdminOverview>("/admin/overview");
+  return data;
+};
+
+export const fetchAuditLogs = async (limit = 100): Promise<AuditLogEntry[]> => {
+  const { data } = await api.get<AuditLogEntry[]>("/admin/logs", {
+    params: { limit }
+  });
+  return data;
+};
+
+export const createSubject = async (
+  payload: Pick<Subject, "name" | "defaultLessonType">
+): Promise<AdminSubject> => {
+  const { data } = await api.post<AdminSubject>("/admin/subjects", payload);
+  return data;
+};
+
+export const updateSubject = async (
+  id: number,
+  payload: Pick<Subject, "name" | "defaultLessonType">
+): Promise<AdminSubject> => {
+  const { data } = await api.put<AdminSubject>(`/admin/subjects/${id}`, payload);
+  return data;
+};
+
+export const deleteSubject = async (id: number): Promise<void> => {
+  await api.delete(`/admin/subjects/${id}`);
+};
+
+export const createGroup = async (
+  payload: Pick<AcademicGroup, "code" | "displayName">
+): Promise<AdminGroup> => {
+  const { data } = await api.post<AdminGroup>("/admin/groups", payload);
+  return data;
+};
+
+export const updateGroup = async (
+  id: number,
+  payload: Pick<AcademicGroup, "code" | "displayName">
+): Promise<AdminGroup> => {
+  const { data } = await api.put<AdminGroup>(`/admin/groups/${id}`, payload);
+  return data;
+};
+
+export const deleteGroup = async (id: number): Promise<void> => {
+  await api.delete(`/admin/groups/${id}`);
+};
+
+export const createSubgroup = async (
+  groupId: string,
+  payload: Pick<AdminSubgroup, "name" | "position">
+): Promise<AdminSubgroup> => {
+  const { data } = await api.post<AdminSubgroup>(`/admin/groups/${groupId}/subgroups`, payload);
+  return data;
+};
+
+export const updateSubgroup = async (
+  id: number,
+  payload: Pick<AdminSubgroup, "name" | "position">
+): Promise<AdminSubgroup> => {
+  const { data } = await api.put<AdminSubgroup>(`/admin/subgroups/${id}`, payload);
+  return data;
+};
+
+export const deleteSubgroup = async (id: number): Promise<void> => {
+  await api.delete(`/admin/subgroups/${id}`);
+};
+
+export const updateUser = async (
+  id: number,
+  payload: Partial<Pick<User, "username" | "groupId" | "role" | "fullName">>
+): Promise<User> => {
+  const { data } = await api.put<User>(`/admin/users/${id}`, payload);
+  return data;
+};
+
+export const deleteUser = async (id: number): Promise<void> => {
+  await api.delete(`/admin/users/${id}`);
+};
+
+export const resetUserPassword = async (
+  id: number,
+  password?: string
+): Promise<{ id: number; password: string }> => {
+  const { data } = await api.post<{ id: number; password: string }>(
+    `/admin/users/${id}/reset-password`,
+    password ? { password } : undefined
+  );
+  return data;
+};

@@ -1,0 +1,583 @@
+import { Router, Response } from "express";
+import bcrypt from "bcryptjs";
+import { getDb } from "../db.js";
+import { authenticateToken, requireAdminRole } from "../middleware/auth.js";
+import type { AuthenticatedRequest, LessonType, Role } from "../types.js";
+import { recordAuditLog } from "../utils/audit.js";
+
+interface SubjectPayload {
+  name: string;
+  defaultLessonType: LessonType;
+}
+
+interface GroupPayload {
+  code: string;
+  displayName: string;
+}
+
+interface SubgroupPayload {
+  name: string;
+  position: number;
+}
+
+interface UserUpdatePayload {
+  username?: string;
+  groupId?: string | null;
+  role?: Role;
+  fullName?: string | null;
+}
+
+interface ResetPasswordPayload {
+  password?: string;
+}
+
+const VALID_LESSON_TYPES: LessonType[] = ["lecture", "seminar"];
+const VALID_ROLES: Role[] = ["admin", "dean", "teacher", "student"];
+
+const router = Router();
+
+router.use(authenticateToken, requireAdminRole);
+
+router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const db = await getDb();
+
+    const [subjects, groups, subgroups, teachers, students] = await Promise.all([
+      db.all(
+        `SELECT id, name, defaultLessonType FROM subjects ORDER BY name COLLATE NOCASE ASC`
+      ),
+      db.all(`SELECT id, code, displayName FROM academic_groups ORDER BY displayName ASC`),
+      db.all(
+        `SELECT id, groupId, name, position FROM group_subgroups ORDER BY groupId ASC, position ASC`
+      ),
+      db.all(
+        `SELECT id, username, role, groupId, fullName
+           FROM users
+          WHERE role = 'teacher'
+          ORDER BY COALESCE(NULLIF(TRIM(fullName), ''), username) COLLATE NOCASE ASC`
+      ),
+      db.all(
+        `SELECT id, username, role, groupId, fullName
+           FROM users
+          WHERE role = 'student'
+          ORDER BY COALESCE(NULLIF(TRIM(fullName), ''), username) COLLATE NOCASE ASC`
+      )
+    ]);
+
+    return res.json({ subjects, groups, subgroups, teachers, students });
+  } catch (error) {
+    console.error("Admin overview error", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.get(
+  "/logs",
+  async (
+    req: AuthenticatedRequest<unknown, Record<string, string>, { limit?: string }>,
+    res: Response
+  ) => {
+    try {
+      const db = await getDb();
+      const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+      const rows = await db.all(
+        `SELECT id, userId, username, action, entityType, entityId, details, createdAt
+         FROM audit_logs
+         ORDER BY datetime(createdAt) DESC
+         LIMIT ?`,
+        limit
+      );
+      return res.json(rows);
+    } catch (error) {
+      console.error("Admin logs error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/subjects",
+  async (req: AuthenticatedRequest<SubjectPayload>, res: Response) => {
+    const { name, defaultLessonType } = req.body ?? {};
+
+    if (!name || typeof name !== "string" || name.trim().length === 0) {
+      return res.status(400).json({ message: "Subject name is required" });
+    }
+
+    if (!VALID_LESSON_TYPES.includes(defaultLessonType)) {
+      return res.status(400).json({ message: "Invalid lesson type" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `INSERT INTO subjects (name, defaultLessonType) VALUES (?, ?)`,
+        name.trim(),
+        defaultLessonType
+      );
+      await recordAuditLog(db, req.user, "create", "subject", result.lastID, {
+        name: name.trim(),
+        defaultLessonType
+      });
+      return res.status(201).json({ id: result.lastID, name: name.trim(), defaultLessonType });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Subject already exists" });
+      }
+      console.error("Subject create error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.put(
+  "/subjects/:id",
+  async (req: AuthenticatedRequest<SubjectPayload, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+    const { name, defaultLessonType } = req.body ?? {};
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid subject id" });
+    }
+
+    if (!name || typeof name !== "string" || name.trim().length === 0) {
+      return res.status(400).json({ message: "Subject name is required" });
+    }
+
+    if (!VALID_LESSON_TYPES.includes(defaultLessonType)) {
+      return res.status(400).json({ message: "Invalid lesson type" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `UPDATE subjects SET name = ?, defaultLessonType = ? WHERE id = ?`,
+        name.trim(),
+        defaultLessonType,
+        id
+      );
+
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "Subject not found" });
+      }
+
+      await recordAuditLog(db, req.user, "update", "subject", id, {
+        name: name.trim(),
+        defaultLessonType
+      });
+      return res.json({ id, name: name.trim(), defaultLessonType });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Subject already exists" });
+      }
+      console.error("Subject update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.delete(
+  "/subjects/:id",
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid subject id" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(`DELETE FROM subjects WHERE id = ?`, id);
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "Subject not found" });
+      }
+      await recordAuditLog(db, req.user, "delete", "subject", id);
+      return res.status(204).send();
+    } catch (error) {
+      console.error("Subject delete error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/groups",
+  async (req: AuthenticatedRequest<GroupPayload>, res: Response) => {
+    const { code, displayName } = req.body ?? {};
+
+    if (!code || typeof code !== "string" || code.trim().length === 0) {
+      return res.status(400).json({ message: "Group code is required" });
+    }
+
+    if (!displayName || typeof displayName !== "string" || displayName.trim().length === 0) {
+      return res.status(400).json({ message: "Group display name is required" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `INSERT INTO academic_groups (code, displayName) VALUES (?, ?)`,
+        code.trim(),
+        displayName.trim()
+      );
+      await recordAuditLog(db, req.user, "create", "group", result.lastID, {
+        code: code.trim(),
+        displayName: displayName.trim()
+      });
+      return res
+        .status(201)
+        .json({ id: result.lastID, code: code.trim(), displayName: displayName.trim() });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Group already exists" });
+      }
+      console.error("Group create error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.put(
+  "/groups/:id",
+  async (req: AuthenticatedRequest<GroupPayload, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+    const { code, displayName } = req.body ?? {};
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid group id" });
+    }
+
+    if (!code || typeof code !== "string" || code.trim().length === 0) {
+      return res.status(400).json({ message: "Group code is required" });
+    }
+
+    if (!displayName || typeof displayName !== "string" || displayName.trim().length === 0) {
+      return res.status(400).json({ message: "Group display name is required" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `UPDATE academic_groups SET code = ?, displayName = ? WHERE id = ?`,
+        code.trim(),
+        displayName.trim(),
+        id
+      );
+
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "Group not found" });
+      }
+
+      await recordAuditLog(db, req.user, "update", "group", id, {
+        code: code.trim(),
+        displayName: displayName.trim()
+      });
+      return res.json({ id, code: code.trim(), displayName: displayName.trim() });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Group already exists" });
+      }
+      console.error("Group update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.delete(
+  "/groups/:id",
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid group id" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(`DELETE FROM academic_groups WHERE id = ?`, id);
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "Group not found" });
+      }
+      await recordAuditLog(db, req.user, "delete", "group", id);
+      return res.status(204).send();
+    } catch (error) {
+      console.error("Group delete error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/groups/:groupId/subgroups",
+  async (req: AuthenticatedRequest<SubgroupPayload, { groupId: string }>, res: Response) => {
+    const { groupId } = req.params;
+    const { name, position } = req.body ?? {};
+
+    if (!groupId || typeof groupId !== "string" || groupId.trim().length === 0) {
+      return res.status(400).json({ message: "Invalid group id" });
+    }
+
+    if (!name || typeof name !== "string" || name.trim().length === 0) {
+      return res.status(400).json({ message: "Subgroup name is required" });
+    }
+
+    if (!Number.isInteger(position) || position < 1) {
+      return res.status(400).json({ message: "Position must be a positive integer" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `INSERT INTO group_subgroups (groupId, name, position) VALUES (?, ?, ?)`,
+        groupId.trim(),
+        name.trim(),
+        position
+      );
+
+      await recordAuditLog(db, req.user, "create", "subgroup", result.lastID, {
+        groupId: groupId.trim(),
+        name: name.trim(),
+        position
+      });
+      return res
+        .status(201)
+        .json({ id: result.lastID, groupId: groupId.trim(), name: name.trim(), position });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Subgroup already exists" });
+      }
+      console.error("Subgroup create error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.put(
+  "/subgroups/:id",
+  async (req: AuthenticatedRequest<SubgroupPayload, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+    const { name, position } = req.body ?? {};
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid subgroup id" });
+    }
+
+    if (!name || typeof name !== "string" || name.trim().length === 0) {
+      return res.status(400).json({ message: "Subgroup name is required" });
+    }
+
+    if (!Number.isInteger(position) || position < 1) {
+      return res.status(400).json({ message: "Position must be a positive integer" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `UPDATE group_subgroups SET name = ?, position = ? WHERE id = ?`,
+        name.trim(),
+        position,
+        id
+      );
+
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "Subgroup not found" });
+      }
+
+      await recordAuditLog(db, req.user, "update", "subgroup", id, {
+        name: name.trim(),
+        position
+      });
+      return res.json({ id, name: name.trim(), position });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Subgroup already exists" });
+      }
+      console.error("Subgroup update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.delete(
+  "/subgroups/:id",
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid subgroup id" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(`DELETE FROM group_subgroups WHERE id = ?`, id);
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "Subgroup not found" });
+      }
+      await recordAuditLog(db, req.user, "delete", "subgroup", id);
+      return res.status(204).send();
+    } catch (error) {
+      console.error("Subgroup delete error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.put(
+  "/users/:id",
+  async (req: AuthenticatedRequest<UserUpdatePayload, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+  const { username, groupId, role, fullName } = req.body ?? {};
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+
+    const updates: string[] = [];
+    const params: Array<string | number | null> = [];
+    const changedFields: Record<string, unknown> = {};
+
+    if (typeof username === "string") {
+      const trimmed = username.trim();
+      if (trimmed.length === 0) {
+        return res.status(400).json({ message: "Username cannot be empty" });
+      }
+      updates.push("username = ?");
+      params.push(trimmed);
+      changedFields.username = trimmed;
+    }
+
+    if (role !== undefined) {
+      if (!VALID_ROLES.includes(role)) {
+        return res.status(400).json({ message: "Invalid role value" });
+      }
+      updates.push("role = ?");
+      params.push(role);
+      changedFields.role = role;
+    }
+
+    if (groupId !== undefined) {
+      if (groupId === null || (typeof groupId === "string" && groupId.trim().length > 0)) {
+        updates.push("groupId = ?");
+        params.push(groupId === null ? null : groupId.trim());
+        changedFields.groupId = groupId === null ? null : groupId.trim();
+      } else {
+        return res.status(400).json({ message: "Invalid groupId value" });
+      }
+    }
+
+    if (role && role !== "student" && groupId === undefined) {
+      updates.push("groupId = NULL");
+      changedFields.groupId = null;
+    }
+
+    if (fullName !== undefined) {
+      if (fullName === null) {
+        updates.push("fullName = NULL");
+        changedFields.fullName = null;
+      } else if (typeof fullName === "string") {
+        const trimmed = fullName.trim();
+        if (trimmed.length < 3) {
+          return res.status(400).json({ message: "Full name must be at least 3 characters" });
+        }
+        if (trimmed.length > 200) {
+          return res.status(400).json({ message: "Full name is too long" });
+        }
+        updates.push("fullName = ?");
+        params.push(trimmed);
+        changedFields.fullName = trimmed;
+      } else {
+        return res.status(400).json({ message: "Invalid fullName value" });
+      }
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ message: "No fields to update" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(
+        `UPDATE users SET ${updates.join(", ")} WHERE id = ?`,
+        ...params,
+        id
+      );
+
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const user = await db.get(
+        `SELECT id, username, role, groupId, fullName FROM users WHERE id = ?`,
+        id
+      );
+
+      await recordAuditLog(db, req.user, "update", "user", id, {
+        updated: changedFields
+      });
+      return res.json(user);
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Username already exists" });
+      }
+      console.error("User update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.delete(
+  "/users/:id",
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+
+    try {
+      const db = await getDb();
+      const result = await db.run(`DELETE FROM users WHERE id = ?`, id);
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      await recordAuditLog(db, req.user, "delete", "user", id);
+      return res.status(204).send();
+    } catch (error) {
+      console.error("User delete error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/users/:id/reset-password",
+  async (req: AuthenticatedRequest<ResetPasswordPayload, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+    const password = typeof req.body?.password === "string" && req.body.password.trim().length > 0
+      ? req.body.password.trim()
+      : "password123";
+
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ message: "Invalid user id" });
+    }
+
+    try {
+      const db = await getDb();
+      const hashed = await bcrypt.hash(password, 10);
+      const result = await db.run(`UPDATE users SET password = ? WHERE id = ?`, hashed, id);
+
+      if (result.changes === 0) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      await recordAuditLog(db, req.user, "reset_password", "user", id);
+
+      return res.json({ id, password });
+    } catch (error) {
+      console.error("Reset password error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+export default router;

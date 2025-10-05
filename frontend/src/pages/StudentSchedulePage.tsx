@@ -1,0 +1,529 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { fetchGroups } from "../api/meta";
+import { fetchSchedule } from "../api/schedule";
+import { updateProfile } from "../api/auth";
+import { useAuthStore } from "../store/authStore";
+import {
+  LESSON_TYPE_LABEL,
+  ROLE_LABEL,
+  TIME_SLOTS,
+  WEEK_VARIANT_LABEL,
+  WEEK_VARIANTS,
+  type AcademicGroup,
+  type ScheduleEntry,
+  type ScheduleSubgroup,
+  type TimeSlot,
+  type WeekVariant
+} from "../types";
+
+const DAY_OPTIONS: Array<{ value: number; label: string; short: string }> = [
+  { value: 0, label: "Понеділок", short: "Пн" },
+  { value: 1, label: "Вівторок", short: "Вт" },
+  { value: 2, label: "Середа", short: "Ср" },
+  { value: 3, label: "Четвер", short: "Чт" },
+  { value: 4, label: "П’ятниця", short: "Пт" }
+];
+
+const DEFAULT_DAY = DAY_OPTIONS[0]?.value ?? 0;
+
+const sortByTimeSlot = (slot: TimeSlot) => {
+  const index = TIME_SLOTS.indexOf(slot);
+  return index === -1 ? TIME_SLOTS.length : index;
+};
+
+const StudentSchedulePage = () => {
+  const navigate = useNavigate();
+  const user = useAuthStore((state) => state.user);
+  const setUser = useAuthStore((state) => state.setUser);
+  const clearAuth = useAuthStore((state) => state.clearAuth);
+
+  const [groups, setGroups] = useState<AcademicGroup[]>([]);
+  const [selectedGroup, setSelectedGroup] = useState<string>(user?.groupId ?? "");
+  const [schedule, setSchedule] = useState<ScheduleEntry[]>([]);
+  const [loadingSchedule, setLoadingSchedule] = useState(false);
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isEditingGroup, setIsEditingGroup] = useState<boolean>(() => !user?.groupId);
+  const [viewMode, setViewMode] = useState<"day" | "week">("day");
+  const [selectedWeekType, setSelectedWeekType] = useState<WeekVariant>(WEEK_VARIANTS[0]);
+  const [selectedDay, setSelectedDay] = useState<number>(DEFAULT_DAY);
+  const [viewInitialized, setViewInitialized] = useState(false);
+
+  useEffect(() => {
+    if (!user?.groupId) {
+      setIsEditingGroup(true);
+    }
+  }, [user?.groupId]);
+
+  useEffect(() => {
+    const loadGroups = async () => {
+      setLoadingGroups(true);
+      try {
+        const data = await fetchGroups();
+        setGroups(data);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Не вдалося завантажити перелік груп";
+        setError(message);
+      } finally {
+        setLoadingGroups(false);
+      }
+    };
+
+    void loadGroups();
+  }, []);
+
+  useEffect(() => {
+    setSelectedGroup(user?.groupId ?? "");
+    setViewMode("day");
+    setSelectedWeekType(WEEK_VARIANTS[0]);
+    setSelectedDay(DEFAULT_DAY);
+    setViewInitialized(false);
+  }, [user?.groupId]);
+
+  const loadSchedule = async (groupId: string | null) => {
+    if (!groupId) {
+      setSchedule([]);
+      return;
+    }
+
+    setLoadingSchedule(true);
+    setError(null);
+    try {
+      const data = await fetchSchedule(groupId);
+      setSchedule(data);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Не вдалося завантажити розклад";
+      setError(message);
+    } finally {
+      setLoadingSchedule(false);
+    }
+  };
+
+  useEffect(() => {
+    if (user?.groupId) {
+      void loadSchedule(user.groupId);
+    } else {
+      setSchedule([]);
+    }
+  }, [user?.groupId]);
+
+  useEffect(() => {
+    if (viewInitialized) {
+      return;
+    }
+    if (schedule.length === 0) {
+      return;
+    }
+
+    const variantWithEntries = WEEK_VARIANTS.find((variant) =>
+      schedule.some((entry) => entry.weekType === variant)
+    );
+
+    if (variantWithEntries) {
+      setSelectedWeekType(variantWithEntries);
+      const days = schedule
+        .filter((entry) => entry.weekType === variantWithEntries)
+        .map((entry) => entry.dayOfWeek);
+      if (days.length > 0) {
+        setSelectedDay(Math.min(...days));
+      }
+    }
+
+    setViewInitialized(true);
+  }, [schedule, viewInitialized]);
+
+  useEffect(() => {
+    if (schedule.length === 0) {
+      return;
+    }
+    const entriesForWeek = schedule.filter((entry) => entry.weekType === selectedWeekType);
+    if (entriesForWeek.length === 0) {
+      return;
+    }
+
+    const hasDay = entriesForWeek.some((entry) => entry.dayOfWeek === selectedDay);
+    if (!hasDay) {
+      const minDay = entriesForWeek.reduce(
+        (min, entry) => (entry.dayOfWeek < min ? entry.dayOfWeek : min),
+        entriesForWeek[0].dayOfWeek
+      );
+      setSelectedDay(minDay);
+    }
+  }, [schedule, selectedWeekType, selectedDay]);
+
+  const weekEntries = useMemo(() => {
+    return schedule.filter((entry) => entry.weekType === selectedWeekType);
+  }, [schedule, selectedWeekType]);
+
+  const weeklyMatrix = useMemo(() => {
+    const matrix = new Map<string, ScheduleEntry[]>();
+    weekEntries.forEach((entry) => {
+      const key = `${entry.dayOfWeek}-${entry.timeSlot}`;
+      const existing = matrix.get(key);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        matrix.set(key, [entry]);
+      }
+    });
+
+    matrix.forEach((entries) => {
+      entries.sort((a, b) => {
+        const timeDiff = sortByTimeSlot(a.timeSlot) - sortByTimeSlot(b.timeSlot);
+        if (timeDiff !== 0) {
+          return timeDiff;
+        }
+        return a.subject.localeCompare(b.subject);
+      });
+    });
+
+    return matrix;
+  }, [weekEntries]);
+
+  const dailyEntries = useMemo(() => {
+    return weekEntries
+      .filter((entry) => entry.dayOfWeek === selectedDay)
+      .sort((a, b) => {
+        const timeDiff = sortByTimeSlot(a.timeSlot) - sortByTimeSlot(b.timeSlot);
+        if (timeDiff !== 0) {
+          return timeDiff;
+        }
+        return a.subject.localeCompare(b.subject);
+      });
+  }, [weekEntries, selectedDay]);
+
+  const availableGroups = useMemo(() => {
+    if (!groups || groups.length === 0) {
+      return [];
+    }
+    return [...groups].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }, [groups]);
+
+  const handleSaveGroup = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedGroup.trim()) {
+      setError("Оберіть групу перед збереженням");
+      return;
+    }
+
+    setSavingGroup(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const updatedUser = await updateProfile({ groupId: selectedGroup.trim() });
+      setUser(updatedUser);
+      setStatus("Групу успішно оновлено");
+      setIsEditingGroup(false);
+      void loadSchedule(updatedUser.groupId);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Не вдалося оновити профіль";
+      setError(message);
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!user?.groupId) {
+      return;
+    }
+    await loadSchedule(user.groupId);
+  };
+
+  const handleSignOut = () => {
+    clearAuth();
+    navigate("/", { replace: true });
+  };
+
+  const renderSubgroups = (subgroups: ScheduleSubgroup[] | null | undefined) => {
+    if (!subgroups || subgroups.length === 0) {
+      return null;
+    }
+    return (
+      <div className="student-lesson-subgroups">
+        {subgroups.map((subgroup, index) => (
+          <div
+            key={subgroup.name ?? `${subgroup.subject}-${index}`}
+            className="student-lesson-subgroup"
+          >
+            <div className="student-lesson-subgroup__name">
+              {subgroup.name ?? `Підгр. ${index + 1}`}
+            </div>
+            <div className="student-lesson-subgroup__details">
+              <span>{subgroup.subject}</span>
+              <span>{LESSON_TYPE_LABEL[subgroup.lessonType]}</span>
+              <span>{subgroup.teacherName ?? subgroup.teacherId}</span>
+              <span>{subgroup.classroom}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const hasGroup = Boolean(user?.groupId);
+  const selectedDayOption = DAY_OPTIONS.find((day) => day.value === selectedDay);
+  const selectedDayLabel = selectedDayOption?.label ?? `День ${selectedDay + 1}`;
+  const selectedDayShort = selectedDayOption?.short ?? `${selectedDay + 1}`;
+  const weekHasEntries = weekEntries.length > 0;
+
+  return (
+    <div className="student-page">
+      <header className="student-header">
+        <div>
+          <h1>Мій розклад</h1>
+          {user && (
+            <p className="student-header__subtitle">
+              {user.fullName ? `${user.fullName} (${ROLE_LABEL[user.role]})` : `${user.username} (${ROLE_LABEL[user.role]})`}
+            </p>
+          )}
+          {status && <p className="status-message">{status}</p>}
+          {error && <p className="error-message">{error}</p>}
+        </div>
+        <div className="student-header__actions">
+          {hasGroup && (
+            <button type="button" onClick={handleRefresh} disabled={loadingSchedule}>
+              Оновити розклад
+            </button>
+          )}
+          <button type="button" className="secondary" onClick={() => setIsEditingGroup(true)}>
+            Змінити групу
+          </button>
+          <button type="button" className="ghost" onClick={handleSignOut}>
+            Вийти
+          </button>
+        </div>
+      </header>
+
+      <section className="student-section">
+        <div className="student-card">
+          <h2>Вибір навчальної групи</h2>
+          <p className="student-muted">
+            Оберіть свою академічну групу, щоб переглянути актуальний розклад. Ви можете змінити вибір у разі помилки.
+          </p>
+          {isEditingGroup ? (
+            <form className="student-group-form" onSubmit={handleSaveGroup}>
+              <label>
+                Група
+                <select
+                  value={selectedGroup}
+                  onChange={(event) => setSelectedGroup(event.target.value)}
+                  disabled={loadingGroups || savingGroup}
+                  required
+                >
+                  <option value="" disabled>
+                    {loadingGroups ? "Завантаження..." : "Оберіть групу"}
+                  </option>
+                  {availableGroups.map((group) => (
+                    <option key={group.code} value={group.code}>
+                      {group.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="student-group-actions">
+                <button type="submit" disabled={savingGroup}>
+                  {savingGroup ? "Зберігаємо…" : "Зберегти"}
+                </button>
+                {hasGroup && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setSelectedGroup(user?.groupId ?? "");
+                      setIsEditingGroup(false);
+                    }}
+                    disabled={savingGroup}
+                  >
+                    Скасувати
+                  </button>
+                )}
+              </div>
+            </form>
+          ) : (
+            <div className="student-group-summary">
+              <p>
+                Поточна група: <strong>{user?.groupId ?? "не обрано"}</strong>
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="student-section">
+        <div className="student-card">
+          <h2>Розклад занять</h2>
+          {!hasGroup && <p className="student-muted">Спочатку оберіть групу, щоб побачити розклад.</p>}
+          {hasGroup && loadingSchedule && <p>Завантаження розкладу…</p>}
+          {hasGroup && !loadingSchedule && schedule.length === 0 && (
+            <p className="student-muted">Для цієї групи ще не додано занять.</p>
+          )}
+
+          {hasGroup && !loadingSchedule && schedule.length > 0 && (
+            <>
+              <section className="student-controls">
+                <div className="student-controls__group">
+                  <span>Перегляд</span>
+                  <div className="student-view-toggle">
+                    <button
+                      type="button"
+                      className={viewMode === "day" ? "active" : ""}
+                      onClick={() => setViewMode("day")}
+                    >
+                      День
+                    </button>
+                    <button
+                      type="button"
+                      className={viewMode === "week" ? "active" : ""}
+                      onClick={() => setViewMode("week")}
+                    >
+                      Тиждень
+                    </button>
+                  </div>
+                </div>
+                <div className="student-controls__group">
+                  <label>
+                    Тиждень
+                    <select
+                      value={selectedWeekType}
+                      onChange={(event) => setSelectedWeekType(event.target.value as WeekVariant)}
+                    >
+                      {WEEK_VARIANTS.map((variant) => (
+                        <option key={variant} value={variant}>
+                          {WEEK_VARIANT_LABEL[variant]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {viewMode === "day" && (
+                  <div className="student-controls__group">
+                    <span>День</span>
+                    <div className="student-day-toggle">
+                      {DAY_OPTIONS.map((day) => (
+                        <button
+                          key={day.value}
+                          type="button"
+                          className={day.value === selectedDay ? "active" : ""}
+                          onClick={() => setSelectedDay(day.value)}
+                        >
+                          {day.short}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="student-schedule">
+                {viewMode === "day" ? (
+                  <div className="student-day-view">
+                    <header className="student-day-view__header">
+                      <h3>
+                        {selectedDayLabel} — {WEEK_VARIANT_LABEL[selectedWeekType]}
+                      </h3>
+                      <span>{selectedDayShort}</span>
+                    </header>
+                    {dailyEntries.length === 0 ? (
+                      <p className="student-empty">У цей день немає занять.</p>
+                    ) : (
+                      <div className="student-day-view__list">
+                        {dailyEntries.map((entry) => {
+                          const key =
+                            entry.id ??
+                            `${entry.groupId}-${entry.subject}-${entry.timeSlot}-${entry.dayOfWeek}`;
+                          const hasSubgroups = Boolean(entry.subgroups && entry.subgroups.length > 0);
+                          return (
+                            <article key={key} className="student-lesson">
+                              <header className="student-lesson__header">
+                                <div className="student-lesson__time">{entry.timeSlot}</div>
+                                <div className="student-lesson__title">{entry.subject}</div>
+                              </header>
+                              {hasSubgroups ? (
+                                renderSubgroups(entry.subgroups)
+                              ) : (
+                                <div className="student-lesson__details">
+                                  <span>{entry.teacherName ?? entry.teacherId}</span>
+                                  <span>{entry.classroom}</span>
+                                  <span>{LESSON_TYPE_LABEL[entry.lessonType]}</span>
+                                </div>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="student-week-view">
+                    {!weekHasEntries ? (
+                      <p className="student-empty">Для цього тижня немає занять.</p>
+                    ) : (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Пара</th>
+                            {DAY_OPTIONS.map((day) => (
+                              <th key={day.value}>{day.short}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {TIME_SLOTS.map((slot, index) => (
+                            <tr key={slot}>
+                              <td className="student-week-view__time">
+                                <span>{index + 1} пара</span>
+                                <span>{slot}</span>
+                              </td>
+                              {DAY_OPTIONS.map((day) => {
+                                const key = `${day.value}-${slot}`;
+                                const cellEntries = weeklyMatrix.get(key) ?? [];
+                                return (
+                                  <td key={key}>
+                                    {cellEntries.length === 0 ? (
+                                      <span className="student-week-view__empty">—</span>
+                                    ) : (
+                                      cellEntries.map((entry, entryIndex) => {
+                                        const cellKey =
+                                          entry.id ??
+                                          `${entry.groupId}-${entry.subject}-${entry.timeSlot}-${entryIndex}`;
+                                        const hasSubgroups = Boolean(entry.subgroups && entry.subgroups.length > 0);
+                                        return (
+                                          <div key={cellKey} className="student-week-view__lesson">
+                                            {hasSubgroups ? (
+                                              renderSubgroups(entry.subgroups)
+                                            ) : (
+                                              <>
+                                                <strong>{entry.subject}</strong>
+                                                <span>{entry.teacherName ?? entry.teacherId}</span>
+                                                <span>{LESSON_TYPE_LABEL[entry.lessonType]}</span>
+                                                <span>Ауд. {entry.classroom}</span>
+                                              </>
+                                            )}
+                                          </div>
+                                        );
+                                      })
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+export default StudentSchedulePage;

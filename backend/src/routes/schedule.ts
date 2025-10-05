@@ -1,0 +1,1598 @@
+import { Response, Router } from "express";
+import { ParsedQs } from "qs";
+import { getDb } from "../db.js";
+import { authenticateToken, requireDeanOrAdmin, requireTeacherRole } from "../middleware/auth.js";
+import {
+  AuthenticatedRequest,
+  ChangeRequestStatus,
+  LessonType,
+  ScheduleApplyMode,
+  ScheduleChangeDiff,
+  ScheduleChangeRequest,
+  ScheduleEntry,
+  ScheduleSubgroup,
+  TimeSlot,
+  TIME_SLOTS,
+  WeekVariant,
+  WEEK_VARIANTS
+} from "../types.js";
+import { recordAuditLog } from "../utils/audit.js";
+
+type ScheduleBody = Omit<ScheduleEntry, "id">;
+type ScheduleRow = Omit<ScheduleEntry, "subgroups"> & { subgroups?: string | null };
+type DbClient = Awaited<ReturnType<typeof getDb>>;
+type SubgroupDefinition = { name: string; position: number };
+
+interface ScheduleListQuery extends ParsedQs {
+  groupId?: string | string[];
+  teacherId?: string | string[];
+}
+
+type ChangeRequestRow = {
+  id: number;
+  scheduleId: number;
+  teacherId: string;
+  status: string;
+  payload: string;
+  note: string | null;
+  subgroupName: string | null;
+  originalEntry: string;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+};
+
+interface ChangeRequestQuery extends ParsedQs {
+  status?: string | string[];
+}
+
+type ChangeRequestPayloadBody = {
+  classroom?: unknown;
+  dayOfWeek?: unknown;
+  timeSlot?: unknown;
+  weekType?: unknown;
+  lessonType?: unknown;
+};
+
+interface CreateChangeRequestBody extends ChangeRequestPayloadBody {
+  scheduleId?: number | string;
+  note?: unknown;
+  subgroupName?: unknown;
+  changes?: ChangeRequestPayloadBody;
+}
+
+interface ChangeRequestActionBody {
+  resolutionNote?: string;
+}
+
+const router = Router();
+
+router.use(authenticateToken);
+
+router.get(
+  "/",
+  async (
+    req: AuthenticatedRequest<unknown, Record<string, string>, ScheduleListQuery>,
+    res: Response
+  ) => {
+    try {
+      const db = await getDb();
+      const rawGroupId = pickSingleQueryValue(req.query.groupId);
+      const rawTeacherId = pickSingleQueryValue(req.query.teacherId);
+
+      const requestUser = req.user;
+      let teacherFilter: string | undefined;
+
+      if (requestUser?.role === "teacher") {
+        teacherFilter = requestUser.username;
+      } else if (rawTeacherId === "self" || rawTeacherId === "me") {
+        teacherFilter = requestUser?.username ?? undefined;
+      } else if (rawTeacherId) {
+        teacherFilter = rawTeacherId;
+      }
+
+      const rows = rawGroupId
+        ? await db.all<ScheduleRow[]>("SELECT * FROM schedule WHERE groupId = ?", rawGroupId)
+        : await db.all<ScheduleRow[]>("SELECT * FROM schedule");
+
+      let normalized = rows.map(mapScheduleRow);
+
+      if (teacherFilter) {
+        normalized = normalized
+          .map((entry) => matchEntryForTeacher(entry, teacherFilter!))
+          .filter((entry): entry is ScheduleEntry => entry !== null);
+      }
+
+      const enriched = await decorateScheduleEntries(db, normalized);
+      return res.json(enriched);
+    } catch (error) {
+      console.error("Schedule list error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.get(
+  "/:id(\\d+)",
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ message: "Invalid schedule id" });
+    }
+
+    try {
+      const db = await getDb();
+      const row = await db.get<ScheduleRow | undefined>("SELECT * FROM schedule WHERE id = ?", id);
+
+      if (!row) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+  const enriched = await decorateScheduleEntries(db, [mapScheduleRow(row)]);
+  return res.json(enriched[0]);
+    } catch (error) {
+      console.error("Schedule detail error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<ScheduleBody, Record<string, string>, { applyMode?: string }>,
+    res: Response
+  ) => {
+    try {
+      const db = await getDb();
+      const entry = await normalizeScheduleBody(db, req.body);
+
+      if (!entry) {
+        return res.status(400).json({ message: "Invalid schedule entry" });
+      }
+
+      const conflicts = await findScheduleConflicts(db, entry);
+      if (conflicts.length > 0) {
+        return res.status(409).json({
+          message: "Вибраний час конфліктує з існуючим розкладом",
+          conflicts
+        });
+      }
+
+      const applyMode = resolveApplyMode(req.query?.applyMode);
+
+      await db.run("BEGIN");
+      try {
+        await ensureSubjectsForEntry(db, entry);
+        const result = await db.run(
+          `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          entry.groupId,
+          entry.subject,
+          entry.teacherId,
+          entry.classroom,
+          entry.dayOfWeek,
+          entry.timeSlot,
+          entry.weekType,
+          entry.lessonType,
+          serializeSubgroups(entry.subgroups)
+        );
+
+        let syncedRows = 0;
+        if (applyMode === "following") {
+          syncedRows = await syncFollowingVariants(db, entry);
+        }
+
+        await recordAuditLog(db, req.user, "create", "schedule", result.lastID, {
+          groupId: entry.groupId,
+          dayOfWeek: entry.dayOfWeek,
+          timeSlot: entry.timeSlot,
+          weekType: entry.weekType,
+          applyMode,
+          syncedRows
+        });
+
+        await db.run("COMMIT");
+        const [responseEntry] = await decorateScheduleEntries(db, [
+          { ...entry, id: result.lastID }
+        ]);
+        return res.status(201).json(responseEntry);
+      } catch (error) {
+        await db.run("ROLLBACK");
+        throw error;
+      }
+    } catch (error) {
+      console.error("Schedule create error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.put(
+  "/:id(\\d+)",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<ScheduleBody, { id: string }, { applyMode?: string }>,
+    res: Response
+  ) => {
+    const id = Number(req.params.id);
+
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ message: "Invalid schedule entry" });
+    }
+
+    try {
+      const db = await getDb();
+      const entry = await normalizeScheduleBody(db, req.body);
+
+      if (!entry) {
+        return res.status(400).json({ message: "Invalid schedule entry" });
+      }
+
+      const conflicts = await findScheduleConflicts(db, entry, id);
+      if (conflicts.length > 0) {
+        return res.status(409).json({
+          message: "Вибраний час конфліктує з існуючим розкладом",
+          conflicts
+        });
+      }
+
+      const applyMode = resolveApplyMode(req.query?.applyMode);
+
+      await db.run("BEGIN");
+      try {
+        await ensureSubjectsForEntry(db, entry);
+        const result = await db.run(
+          `UPDATE schedule SET groupId = ?, subject = ?, teacherId = ?, classroom = ?, dayOfWeek = ?, timeSlot = ?, weekType = ?, lessonType = ?, subgroups = ?
+           WHERE id = ?`,
+          entry.groupId,
+          entry.subject,
+          entry.teacherId,
+          entry.classroom,
+          entry.dayOfWeek,
+          entry.timeSlot,
+          entry.weekType,
+          entry.lessonType,
+          serializeSubgroups(entry.subgroups),
+          id
+        );
+
+        if (result.changes === 0) {
+          await db.run("ROLLBACK");
+          return res.status(404).json({ message: "Schedule entry not found" });
+        }
+
+        let syncedRows = 0;
+        if (applyMode === "following") {
+          syncedRows = await syncFollowingVariants(db, entry, id);
+        }
+
+        await recordAuditLog(db, req.user, "update", "schedule", id, {
+          groupId: entry.groupId,
+          dayOfWeek: entry.dayOfWeek,
+          timeSlot: entry.timeSlot,
+          weekType: entry.weekType,
+          applyMode,
+          syncedRows
+        });
+
+  await db.run("COMMIT");
+  const [responseEntry] = await decorateScheduleEntries(db, [{ ...entry, id }]);
+  return res.json(responseEntry);
+      } catch (error) {
+        await db.run("ROLLBACK");
+        throw error;
+      }
+    } catch (error) {
+      console.error("Schedule update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.delete(
+  "/:id(\\d+)",
+  requireDeanOrAdmin,
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ message: "Invalid schedule id" });
+    }
+
+    try {
+      const db = await getDb();
+      const existing = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        id
+      );
+
+      if (!existing) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      await db.run("DELETE FROM schedule WHERE id = ?", id);
+
+      await recordAuditLog(db, req.user, "delete", "schedule", id, mapScheduleRow(existing));
+
+      return res.status(204).send();
+    } catch (error) {
+      console.error("Schedule delete error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.get(
+  "/groups/:groupId/subgroups",
+  async (req: AuthenticatedRequest<unknown, { groupId: string }>, res: Response) => {
+    try {
+      const db = await getDb();
+      const definitions = await getSubgroupDefinitions(db, req.params.groupId);
+      return res.json(definitions);
+    } catch (error) {
+      console.error("Subgroup definition error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.get(
+  "/change-requests",
+  async (
+    req: AuthenticatedRequest<unknown, Record<string, string>, ChangeRequestQuery>,
+    res: Response
+  ) => {
+    if (!req.user) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    try {
+      const db = await getDb();
+      const isTeacher = req.user.role === "teacher";
+      const status = ensureChangeStatus(pickSingleQueryValue(req.query.status));
+
+      let rows: ChangeRequestRow[] = [];
+      if (isTeacher) {
+        rows = await db.all<ChangeRequestRow[]>(
+          `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+             FROM schedule_change_requests
+            WHERE teacherId = ?
+            ORDER BY createdAt DESC`,
+          req.user.username
+        );
+      } else if (req.user.role === "dean" || req.user.role === "admin") {
+        const params: Array<string> = [];
+        let query = `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt FROM schedule_change_requests`;
+        if (status) {
+          query += " WHERE status = ?";
+          params.push(status);
+        }
+        query += " ORDER BY createdAt DESC";
+        rows = await db.all<ChangeRequestRow[]>(query, ...params);
+      } else {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+
+      const requests = await Promise.all(
+        rows.map(async (row) => mapChangeRequestRow(row, await fetchScheduleEntry(db, row.scheduleId)))
+      );
+
+      const decorated = await decorateChangeRequests(db, requests);
+      return res.json(decorated);
+    } catch (error) {
+      console.error("Change request list error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/change-requests",
+  requireTeacherRole,
+  async (req: AuthenticatedRequest<CreateChangeRequestBody>, res: Response) => {
+    if (!req.user) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    const rawScheduleId = req.body.scheduleId;
+    const scheduleId = typeof rawScheduleId === "number" ? rawScheduleId : Number(rawScheduleId);
+    if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+      return res.status(400).json({ message: "Invalid schedule id" });
+    }
+
+    try {
+      const db = await getDb();
+      const scheduleRow = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        scheduleId
+      );
+
+      if (!scheduleRow) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      const entry = mapScheduleRow(scheduleRow);
+      entry.id = scheduleId;
+
+  const normalizedSubgroup = ensureString(req.body.subgroupName);
+      const targetSubgroup = normalizedSubgroup
+        ? entry.subgroups?.find((item) => item.name === normalizedSubgroup)
+        : undefined;
+
+      const ownsEntry = isTeacherLinkedToEntry(entry, req.user.username, normalizedSubgroup ?? undefined);
+      if (!ownsEntry) {
+        return res.status(403).json({ message: "Ви не можете змінювати цей запис" });
+      }
+
+      if (normalizedSubgroup && !targetSubgroup) {
+        return res.status(400).json({ message: "Підгрупу не знайдено у записі розкладу" });
+      }
+
+      const changes = parseChangeRequestChanges(req.body, entry, targetSubgroup);
+      if (!changes || Object.keys(changes).length === 0) {
+        return res.status(400).json({ message: "Вкажіть принаймні одну зміну" });
+      }
+
+  const note = ensureString(req.body.note);
+
+      const existingPending = await db.get<{ id: number; subgroupName: string | null } | undefined>(
+        `SELECT id, subgroupName FROM schedule_change_requests WHERE scheduleId = ? AND teacherId = ? AND status = 'pending'`,
+        scheduleId,
+        req.user.username
+      );
+
+      if (
+        existingPending &&
+        (existingPending.subgroupName ?? null) === (normalizedSubgroup ?? null)
+      ) {
+        return res.status(409).json({ message: "Запит уже створено і очікує на розгляд" });
+      }
+
+      const insert = await db.run(
+        `INSERT INTO schedule_change_requests (scheduleId, teacherId, status, payload, note, subgroupName, originalEntry)
+         VALUES (?, ?, 'pending', ?, ?, ?, ?)`,
+        scheduleId,
+        req.user.username,
+        JSON.stringify(changes),
+        note ?? null,
+        normalizedSubgroup ?? null,
+        JSON.stringify(entry)
+      );
+
+      const newRow = await db.get<ChangeRequestRow | undefined>(
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+           FROM schedule_change_requests
+          WHERE id = ?`,
+        insert.lastID
+      );
+
+      if (!newRow) {
+        return res.status(500).json({ message: "Не вдалося створити запит" });
+      }
+
+  const request = mapChangeRequestRow(newRow, entry);
+
+      await recordAuditLog(db, req.user, "create", "schedule_change_request", insert.lastID, {
+        scheduleId,
+        changes,
+        subgroupName: normalizedSubgroup ?? undefined
+      });
+
+  const [decorated] = await decorateChangeRequests(db, [request]);
+  return res.status(201).json(decorated);
+    } catch (error) {
+      console.error("Create change request error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/change-requests/:id/approve",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<ChangeRequestActionBody, { id: string }>,
+    res: Response
+  ) => {
+    const requestId = Number(req.params.id);
+    if (Number.isNaN(requestId)) {
+      return res.status(400).json({ message: "Invalid request id" });
+    }
+
+    try {
+      const db = await getDb();
+      const row = await db.get<ChangeRequestRow | undefined>(
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+           FROM schedule_change_requests
+          WHERE id = ?`,
+        requestId
+      );
+
+      if (!row) {
+        return res.status(404).json({ message: "Запит не знайдено" });
+      }
+
+      if (row.status !== "pending") {
+        return res.status(409).json({ message: "Запит уже оброблено" });
+      }
+
+      const scheduleRow = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        row.scheduleId
+      );
+
+      if (!scheduleRow) {
+        return res.status(404).json({ message: "Запис розкладу не знайдено" });
+      }
+
+      const entry = mapScheduleRow(scheduleRow);
+      entry.id = row.scheduleId;
+
+  const payload = parseStoredChangePayload(row.payload);
+  const resolutionNote = ensureString(req.body.resolutionNote);
+      const targetSubgroup = row.subgroupName
+        ? entry.subgroups?.find((item) => item.name === row.subgroupName)
+        : undefined;
+
+      if (row.subgroupName && !targetSubgroup) {
+        return res.status(409).json({ message: "Підгрупу більше не знайдено у розкладі" });
+      }
+
+      const updatedEntry = applyChangesToEntry(entry, payload, row.subgroupName ?? undefined);
+
+      const conflicts = await findScheduleConflicts(db, updatedEntry, row.scheduleId);
+      if (conflicts.length > 0) {
+        return res.status(409).json({
+          message: "Вибраний час конфліктує з існуючим розкладом",
+          conflicts
+        });
+      }
+
+      await db.run("BEGIN");
+      try {
+        const updateColumns: string[] = [];
+        const updateParams: Array<string | number | null> = [];
+
+        if (payload.dayOfWeek !== undefined) {
+          updateColumns.push("dayOfWeek = ?");
+          updateParams.push(payload.dayOfWeek);
+        }
+        if (payload.timeSlot !== undefined) {
+          updateColumns.push("timeSlot = ?");
+          updateParams.push(payload.timeSlot);
+        }
+        if (payload.weekType !== undefined) {
+          updateColumns.push("weekType = ?");
+          updateParams.push(payload.weekType);
+        }
+        if (payload.lessonType !== undefined && !row.subgroupName) {
+          updateColumns.push("lessonType = ?");
+          updateParams.push(payload.lessonType);
+        }
+        if (payload.classroom !== undefined && !row.subgroupName) {
+          updateColumns.push("classroom = ?");
+          updateParams.push(payload.classroom);
+        }
+
+        if (row.subgroupName) {
+          const serializedSubgroups = serializeSubgroups(updatedEntry.subgroups ?? null);
+          updateColumns.push("subgroups = ?");
+          updateParams.push(serializedSubgroups);
+        }
+
+        if (updateColumns.length > 0) {
+          updateParams.push(row.scheduleId);
+          await db.run(
+            `UPDATE schedule SET ${updateColumns.join(", ")} WHERE id = ?`,
+            ...updateParams
+          );
+        }
+
+        await db.run(
+          `UPDATE schedule_change_requests
+             SET status = 'approved',
+                 resolvedAt = CURRENT_TIMESTAMP,
+                 resolvedBy = ?,
+                 resolutionNote = ?
+           WHERE id = ?`,
+          req.user?.username ?? null,
+          resolutionNote ?? null,
+          row.id
+        );
+
+        await recordAuditLog(db, req.user, "approve", "schedule_change_request", row.id, {
+          scheduleId: row.scheduleId,
+          changes: payload,
+          resolutionNote: resolutionNote ?? undefined
+        });
+        await recordAuditLog(db, req.user, "update", "schedule", row.scheduleId, {
+          changeRequestId: row.id,
+          changes: payload
+        });
+
+        await db.run("COMMIT");
+
+        const refreshed = await db.get<ChangeRequestRow | undefined>(
+          `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+             FROM schedule_change_requests
+            WHERE id = ?`,
+          row.id
+        );
+        if (!refreshed) {
+          return res.status(500).json({ message: "Internal server error" });
+        }
+
+        const current = await fetchScheduleEntry(db, row.scheduleId);
+        const decorated = await decorateChangeRequests(db, [
+          mapChangeRequestRow(refreshed, current)
+        ]);
+        return res.json(decorated[0]);
+      } catch (error) {
+        await db.run("ROLLBACK");
+        throw error;
+      }
+    } catch (error) {
+      console.error("Approve change request error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.post(
+  "/change-requests/:id/reject",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<ChangeRequestActionBody, { id: string }>,
+    res: Response
+  ) => {
+    const requestId = Number(req.params.id);
+    if (Number.isNaN(requestId)) {
+      return res.status(400).json({ message: "Invalid request id" });
+    }
+
+    try {
+      const db = await getDb();
+      const row = await db.get<ChangeRequestRow | undefined>(
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+           FROM schedule_change_requests
+          WHERE id = ?`,
+        requestId
+      );
+
+      if (!row) {
+        return res.status(404).json({ message: "Запит не знайдено" });
+      }
+
+      if (row.status !== "pending") {
+        return res.status(409).json({ message: "Запит уже оброблено" });
+      }
+
+  const resolutionNote = ensureString(req.body.resolutionNote);
+
+      await db.run(
+        `UPDATE schedule_change_requests
+           SET status = 'rejected',
+               resolvedAt = CURRENT_TIMESTAMP,
+               resolvedBy = ?,
+               resolutionNote = ?
+         WHERE id = ?`,
+        req.user?.username ?? null,
+        resolutionNote ?? null,
+        row.id
+      );
+
+      await recordAuditLog(db, req.user, "reject", "schedule_change_request", row.id, {
+        scheduleId: row.scheduleId,
+        resolutionNote: resolutionNote ?? undefined
+      });
+
+      const refreshed = await db.get<ChangeRequestRow | undefined>(
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+           FROM schedule_change_requests
+          WHERE id = ?`,
+        row.id
+      );
+      if (!refreshed) {
+        return res.status(500).json({ message: "Internal server error" });
+      }
+      const current = await fetchScheduleEntry(db, row.scheduleId);
+      const decorated = await decorateChangeRequests(db, [
+        mapChangeRequestRow(refreshed, current)
+      ]);
+      return res.json(decorated[0]);
+    } catch (error) {
+      console.error("Reject change request error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+const ALLOWED_TIME_SLOTS = new Set<string>(TIME_SLOTS);
+const ALLOWED_WEEK_VARIANTS = new Set<string>(WEEK_VARIANTS);
+
+function resolveApplyMode(value: unknown): ScheduleApplyMode {
+  if (typeof value === "string") {
+    return value === "following" ? "following" : "current";
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    const candidate = value[0];
+    if (typeof candidate === "string" && candidate === "following") {
+      return "following";
+    }
+  }
+  return "current";
+}
+
+async function syncFollowingVariants(
+  db: DbClient,
+  baseEntry: ScheduleBody,
+  baseId?: number
+): Promise<number> {
+  const serialized = serializeSubgroups(baseEntry.subgroups);
+  const params: Array<string | number> = [
+    baseEntry.groupId,
+    baseEntry.dayOfWeek,
+    baseEntry.timeSlot,
+    baseEntry.weekType
+  ];
+
+  let query =
+    "SELECT id FROM schedule WHERE groupId = ? AND dayOfWeek = ? AND timeSlot = ? AND weekType = ?";
+  if (typeof baseId === "number") {
+    query += " AND id <> ?";
+    params.push(baseId);
+  }
+
+  const rows = await db.all<{ id: number }[]>(query, ...params);
+
+  if (rows.length === 0) {
+    return 0;
+  }
+
+  const totalAffected = rows.length;
+  for (const row of rows) {
+    await db.run(
+      `UPDATE schedule SET subject = ?, teacherId = ?, classroom = ?, lessonType = ?, subgroups = ? WHERE id = ?`,
+      baseEntry.subject,
+      baseEntry.teacherId,
+      baseEntry.classroom,
+      baseEntry.lessonType,
+      serialized,
+      row.id
+    );
+  }
+
+  return totalAffected;
+}
+
+function serializeSubgroups(value: ScheduleSubgroup[] | null | undefined): string | null {
+  if (!value || value.length === 0) {
+    return null;
+  }
+
+  const sanitized = value.map(({ teacherName: _ignored, ...rest }) => ({ ...rest }));
+  return JSON.stringify(sanitized);
+}
+
+function mapScheduleRow(row: ScheduleRow): ScheduleEntry {
+  const { subgroups: rawSubgroups, ...rest } = row;
+  const parsed = parseSubgroupsFromText(rawSubgroups);
+
+  return {
+    ...rest,
+    subgroups: parsed ?? undefined
+  };
+}
+
+async function normalizeScheduleBody(
+  db: DbClient,
+  body: Partial<ScheduleBody> | undefined
+): Promise<ScheduleBody | null> {
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const groupId = ensureString(body.groupId);
+  if (!groupId) {
+    return null;
+  }
+
+  const dayOfWeek = Number(body.dayOfWeek);
+  if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 4) {
+    return null;
+  }
+
+  const timeSlot = typeof body.timeSlot === "string" ? body.timeSlot : "";
+  if (!ALLOWED_TIME_SLOTS.has(timeSlot)) {
+    return null;
+  }
+
+  const weekType = typeof body.weekType === "string" ? body.weekType : "";
+  if (!ALLOWED_WEEK_VARIANTS.has(weekType)) {
+    return null;
+  }
+
+  const initialLessonType = ensureLessonType((body as any).lessonType);
+  if (!initialLessonType) {
+    return null;
+  }
+
+  const normalizedSubgroups = await normalizeSubgroups(
+    db,
+    groupId,
+    (body as any).subgroups,
+    initialLessonType
+  );
+  if (normalizedSubgroups === null) {
+    return null;
+  }
+
+  let subject = ensureString(body.subject);
+  let teacherId = ensureString(body.teacherId);
+  let classroom = ensureString(body.classroom);
+
+  if ((!subject || !teacherId || !classroom) && normalizedSubgroups && normalizedSubgroups.length > 0) {
+    const [firstSubgroup] = normalizedSubgroups;
+    subject = subject ?? firstSubgroup.subject;
+    teacherId = teacherId ?? firstSubgroup.teacherId;
+    classroom = classroom ?? firstSubgroup.classroom;
+  }
+
+  if (!subject || !teacherId || !classroom) {
+    return null;
+  }
+
+  const teacherIds = new Set<string>([teacherId]);
+  if (normalizedSubgroups) {
+    normalizedSubgroups.forEach((item) => teacherIds.add(item.teacherId));
+  }
+
+  const teachersValid = await validateTeacherIds(db, Array.from(teacherIds));
+  if (!teachersValid) {
+    return null;
+  }
+
+  const resolvedLessonType = normalizedSubgroups?.[0]?.lessonType ?? initialLessonType;
+
+  return {
+    groupId,
+    subject,
+    teacherId,
+    classroom,
+    dayOfWeek,
+    timeSlot: timeSlot as ScheduleBody["timeSlot"],
+    weekType: weekType as ScheduleBody["weekType"],
+    lessonType: resolvedLessonType,
+    subgroups: normalizedSubgroups ?? null
+  };
+}
+
+async function normalizeSubgroups(
+  db: DbClient,
+  groupId: string,
+  value: unknown,
+  defaultLessonType: LessonType
+): Promise<ScheduleSubgroup[] | undefined | null> {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value) || value.length === 0) {
+    return undefined;
+  }
+
+  const definitions = await getSubgroupDefinitions(db, groupId);
+  if (definitions.length === 0) {
+    return null;
+  }
+
+  if (value.length !== definitions.length) {
+    return null;
+  }
+
+  const normalized: ScheduleSubgroup[] = [];
+
+  for (let index = 0; index < value.length; index += 1) {
+    const rawItem = value[index];
+    if (!rawItem || typeof rawItem !== "object") {
+      return null;
+    }
+
+    const subject = ensureString((rawItem as any).subject);
+    const teacherId = ensureString((rawItem as any).teacherId);
+    const classroom = ensureString((rawItem as any).classroom);
+    const rawLessonType = (rawItem as any).lessonType;
+    const lessonType = ensureLessonType(rawLessonType ?? defaultLessonType);
+    const providedName = ensureString((rawItem as any).name);
+    const expectedName = definitions[index].name;
+
+    if (!subject || !teacherId || !classroom || !lessonType) {
+      return null;
+    }
+
+    if (providedName && providedName !== expectedName) {
+      return null;
+    }
+
+    normalized.push({
+      name: expectedName,
+      subject,
+      teacherId,
+      classroom,
+      lessonType
+    });
+  }
+
+  return normalized;
+}
+
+async function ensureSubjectsForEntry(db: DbClient, entry: ScheduleBody) {
+  const subjects = new Map<string, LessonType>();
+  subjects.set(entry.subject, entry.lessonType);
+  if (entry.subgroups) {
+    entry.subgroups.forEach((subgroup) => {
+      subjects.set(subgroup.subject, subgroup.lessonType);
+    });
+  }
+
+  for (const [name, lessonType] of subjects.entries()) {
+    await db.run(
+      `INSERT INTO subjects (name, defaultLessonType) VALUES (?, ?)
+       ON CONFLICT(name) DO NOTHING`,
+      name,
+      lessonType
+    );
+  }
+}
+
+function parseSubgroupsFromText(text: string | null | undefined): ScheduleSubgroup[] | undefined {
+  if (!text) {
+    return undefined;
+  }
+
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!Array.isArray(parsed)) {
+      return undefined;
+    }
+
+    const normalized: ScheduleSubgroup[] = parsed
+      .map((item, index) => {
+        if (!item || typeof item !== "object") {
+          return null;
+        }
+        const subject = ensureString((item as any).subject);
+        const teacherId = ensureString((item as any).teacherId);
+        const classroom = ensureString((item as any).classroom);
+        const name = ensureString((item as any).name) ?? `subgroup-${index + 1}`;
+        const lessonType = ensureLessonType((item as any).lessonType);
+
+        if (!subject || !teacherId || !classroom || !lessonType) {
+          return null;
+        }
+
+        return {
+          name,
+          subject,
+          teacherId,
+          classroom,
+          lessonType
+        } satisfies ScheduleSubgroup;
+      })
+      .filter((value): value is ScheduleSubgroup => value !== null);
+
+    return normalized.length > 0 ? normalized : undefined;
+  } catch (error) {
+    console.warn("Failed to parse schedule subgroups", error);
+    return undefined;
+  }
+}
+
+async function getSubgroupDefinitions(db: DbClient, groupId: string): Promise<SubgroupDefinition[]> {
+  return db.all<SubgroupDefinition[]>(
+    `SELECT name, position FROM group_subgroups WHERE groupId = ? ORDER BY position ASC`,
+    groupId
+  );
+}
+
+async function validateTeacherIds(db: DbClient, teacherIds: string[]): Promise<boolean> {
+  if (teacherIds.length === 0) {
+    return false;
+  }
+
+  const uniqueIds = Array.from(new Set(teacherIds));
+  const placeholders = uniqueIds.map(() => "?").join(", ");
+  const rows = await db.all<{ username: string }[]>(
+    `SELECT username FROM users WHERE username IN (${placeholders}) AND role = 'teacher'`,
+    ...uniqueIds
+  );
+
+  return rows.length === uniqueIds.length;
+}
+
+function ensureLessonType(value: unknown): LessonType | null {
+  if (value === null || value === undefined) {
+    return "lecture";
+  }
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "lecture" || normalized === "seminar") {
+    return normalized as LessonType;
+  }
+  return null;
+}
+
+function ensureString(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function pickSingleQueryValue(value: string | string[] | undefined): string | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    const [first] = value;
+    if (typeof first === "string") {
+      const trimmed = first.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+  }
+  return undefined;
+}
+
+function matchEntryForTeacher(entry: ScheduleEntry, teacherId: string): ScheduleEntry | null {
+  const matchesBase = entry.teacherId === teacherId;
+  const matchingSubgroups = entry.subgroups?.filter((subgroup) => subgroup.teacherId === teacherId);
+
+  if (!matchesBase && (!matchingSubgroups || matchingSubgroups.length === 0)) {
+    return null;
+  }
+
+  if (matchesBase) {
+    if (matchingSubgroups && matchingSubgroups.length > 0) {
+      return {
+        ...entry,
+        subgroups: matchingSubgroups
+      };
+    }
+    const { subgroups: _ignored, ...rest } = entry;
+    return {
+      ...rest,
+      subgroups: undefined
+    };
+  }
+
+  return {
+    ...entry,
+    subgroups: matchingSubgroups && matchingSubgroups.length > 0 ? matchingSubgroups : undefined
+  };
+}
+
+function ensureChangeStatus(value: string | undefined): ChangeRequestStatus | null {
+  if (!value) {
+    return null;
+  }
+  if (value === "pending" || value === "approved" || value === "rejected") {
+    return value;
+  }
+  return null;
+}
+
+function isTeacherLinkedToEntry(
+  entry: ScheduleEntry,
+  teacherId: string,
+  subgroupName?: string
+): boolean {
+  if (entry.teacherId === teacherId) {
+    if (!subgroupName) {
+      return true;
+    }
+    const subgroup = entry.subgroups?.find((item) => item.name === subgroupName);
+    return !!subgroup && subgroup.teacherId === teacherId;
+  }
+
+  const matchingSubgroup = entry.subgroups?.find((item) => item.teacherId === teacherId);
+  if (!matchingSubgroup) {
+    return false;
+  }
+
+  if (!subgroupName) {
+    return true;
+  }
+
+  return matchingSubgroup.name === subgroupName;
+}
+
+function parseChangeRequestChanges(
+  body: CreateChangeRequestBody,
+  entry: ScheduleEntry,
+  targetSubgroup?: ScheduleSubgroup
+): ScheduleChangeDiff | null {
+  const diff: ScheduleChangeDiff = {};
+  let hasChanges = false;
+
+  const nested =
+    body.changes && typeof body.changes === "object"
+      ? (body.changes as Record<string, unknown>)
+      : undefined;
+
+  const classroomSource = nested?.classroom ?? body.classroom;
+  if (classroomSource !== undefined) {
+    const classroom = ensureString(classroomSource);
+    const currentClassroom = targetSubgroup ? targetSubgroup.classroom : entry.classroom;
+    if (classroom && classroom !== currentClassroom) {
+      diff.classroom = classroom;
+      hasChanges = true;
+    }
+  }
+
+  const daySource = nested?.dayOfWeek ?? body.dayOfWeek;
+  const rawDay =
+    typeof daySource === "number"
+      ? daySource
+      : typeof daySource === "string"
+      ? Number(daySource)
+      : undefined;
+  if (rawDay !== undefined && Number.isInteger(rawDay) && rawDay >= 0 && rawDay <= 6) {
+    if (rawDay !== entry.dayOfWeek) {
+      diff.dayOfWeek = rawDay;
+      hasChanges = true;
+    }
+  }
+
+  const timeSlotSource = nested?.timeSlot ?? body.timeSlot;
+  const rawTimeSlot =
+    typeof timeSlotSource === "string" ? timeSlotSource.trim() : undefined;
+  if (rawTimeSlot && ALLOWED_TIME_SLOTS.has(rawTimeSlot)) {
+    if (rawTimeSlot !== entry.timeSlot) {
+      diff.timeSlot = rawTimeSlot as ScheduleEntry["timeSlot"];
+      hasChanges = true;
+    }
+  }
+
+  const weekTypeSource = nested?.weekType ?? body.weekType;
+  const rawWeekType =
+    typeof weekTypeSource === "string" ? weekTypeSource.trim() : undefined;
+  if (rawWeekType && ALLOWED_WEEK_VARIANTS.has(rawWeekType)) {
+    if (rawWeekType !== entry.weekType) {
+      diff.weekType = rawWeekType as ScheduleEntry["weekType"];
+      hasChanges = true;
+    }
+  }
+
+  const lessonTypeSource = nested?.lessonType ?? body.lessonType;
+  if (lessonTypeSource !== undefined) {
+    const lessonType = ensureLessonType(lessonTypeSource);
+    const currentLessonType = targetSubgroup ? targetSubgroup.lessonType : entry.lessonType;
+    if (lessonType && lessonType !== currentLessonType) {
+      diff.lessonType = lessonType;
+      hasChanges = true;
+    }
+  }
+
+  return hasChanges ? diff : null;
+}
+
+function normalizeChangeDiff(raw: unknown): ScheduleChangeDiff {
+  if (!raw || typeof raw !== "object") {
+    return {};
+  }
+
+  const diff: ScheduleChangeDiff = {};
+  const record = raw as Record<string, unknown>;
+
+  const classroom = ensureString(record.classroom);
+  if (classroom) {
+    diff.classroom = classroom;
+  }
+
+  if (typeof record.dayOfWeek === "number") {
+    diff.dayOfWeek = record.dayOfWeek;
+  }
+
+  if (typeof record.timeSlot === "string" && ALLOWED_TIME_SLOTS.has(record.timeSlot)) {
+    diff.timeSlot = record.timeSlot as ScheduleEntry["timeSlot"];
+  }
+
+  if (typeof record.weekType === "string" && ALLOWED_WEEK_VARIANTS.has(record.weekType)) {
+    diff.weekType = record.weekType as ScheduleEntry["weekType"];
+  }
+
+  if (typeof record.lessonType === "string") {
+    const lessonType = ensureLessonType(record.lessonType);
+    if (lessonType) {
+      diff.lessonType = lessonType;
+    }
+  }
+
+  return diff;
+}
+
+function parseStoredChangePayload(text: string): ScheduleChangeDiff {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return normalizeChangeDiff(parsed);
+  } catch (error) {
+    console.warn("Failed to parse stored change payload", error);
+    return {};
+  }
+}
+
+function applyChangesToEntry(
+  entry: ScheduleEntry,
+  changes: ScheduleChangeDiff,
+  subgroupName?: string
+): ScheduleEntry {
+  const updated: ScheduleEntry = {
+    ...entry,
+    dayOfWeek: changes.dayOfWeek ?? entry.dayOfWeek,
+    timeSlot: (changes.timeSlot ?? entry.timeSlot) as ScheduleEntry["timeSlot"],
+    weekType: (changes.weekType ?? entry.weekType) as ScheduleEntry["weekType"],
+    classroom: entry.classroom,
+    lessonType: entry.lessonType,
+    subgroups: entry.subgroups ? entry.subgroups.map((item) => ({ ...item })) : entry.subgroups
+  };
+
+  if (!subgroupName) {
+    if (changes.classroom !== undefined) {
+      updated.classroom = changes.classroom;
+    }
+    if (changes.lessonType !== undefined) {
+      updated.lessonType = changes.lessonType;
+    }
+  }
+
+  if (subgroupName && updated.subgroups) {
+    const index = updated.subgroups.findIndex((item) => item.name === subgroupName);
+    if (index >= 0) {
+      const subgroup = { ...updated.subgroups[index] };
+      if (changes.classroom !== undefined) {
+        subgroup.classroom = changes.classroom;
+      }
+      if (changes.lessonType !== undefined) {
+        subgroup.lessonType = changes.lessonType;
+      }
+      updated.subgroups[index] = subgroup;
+    }
+  }
+
+  return updated;
+}
+
+async function fetchScheduleEntry(db: DbClient, scheduleId: number): Promise<ScheduleEntry | null> {
+  const row = await db.get<ScheduleRow | undefined>("SELECT * FROM schedule WHERE id = ?", scheduleId);
+  if (!row) {
+    return null;
+  }
+  return mapScheduleRow(row);
+}
+
+function parseScheduleEntrySnapshot(text: string, fallbackId: number): ScheduleEntry {
+  try {
+    const parsed = JSON.parse(text) as Partial<ScheduleEntry>;
+    return {
+      id: typeof parsed.id === "number" ? parsed.id : fallbackId,
+      groupId: typeof parsed.groupId === "string" ? parsed.groupId : "",
+      subject: typeof parsed.subject === "string" ? parsed.subject : "",
+      teacherId: typeof parsed.teacherId === "string" ? parsed.teacherId : "",
+      classroom: typeof parsed.classroom === "string" ? parsed.classroom : "",
+      dayOfWeek: typeof parsed.dayOfWeek === "number" ? parsed.dayOfWeek : 0,
+      timeSlot: (typeof parsed.timeSlot === "string" ? parsed.timeSlot : TIME_SLOTS[0]) as ScheduleEntry["timeSlot"],
+      weekType: (typeof parsed.weekType === "string" ? parsed.weekType : WEEK_VARIANTS[0]) as ScheduleEntry["weekType"],
+      lessonType: ensureLessonType(parsed.lessonType) ?? "lecture",
+      subgroups: Array.isArray(parsed.subgroups) ? (parsed.subgroups as ScheduleSubgroup[]) : undefined
+    };
+  } catch (error) {
+    console.warn("Failed to parse change request snapshot", error);
+    return {
+      id: fallbackId,
+      groupId: "",
+      subject: "",
+      teacherId: "",
+      classroom: "",
+      dayOfWeek: 0,
+      timeSlot: TIME_SLOTS[0],
+      weekType: WEEK_VARIANTS[0],
+      lessonType: "lecture",
+      subgroups: undefined
+    };
+  }
+}
+
+function mapChangeRequestRow(
+  row: ChangeRequestRow,
+  currentEntry?: ScheduleEntry | null
+): ScheduleChangeRequest {
+  const status = ensureChangeStatus(row.status) ?? "pending";
+  const changes = parseStoredChangePayload(row.payload);
+  const originalEntry = parseScheduleEntrySnapshot(row.originalEntry, row.scheduleId);
+
+  return {
+    id: row.id,
+    scheduleId: row.scheduleId,
+    teacherId: row.teacherId,
+    status,
+    note: row.note,
+    changes,
+    subgroupName: row.subgroupName ?? undefined,
+    createdAt: row.createdAt,
+    resolvedAt: row.resolvedAt,
+    resolvedBy: row.resolvedBy,
+    resolutionNote: row.resolutionNote,
+    originalEntry,
+    currentEntry: currentEntry ?? undefined
+  };
+}
+
+type TeacherNameRow = {
+  username: string;
+  fullName: string | null;
+};
+
+async function decorateScheduleEntries(
+  db: DbClient,
+  entries: ScheduleEntry[]
+): Promise<ScheduleEntry[]> {
+  if (entries.length === 0) {
+    return [];
+  }
+
+  const teacherIds = new Set<string>();
+  entries.forEach((entry) => collectTeacherIdsFromEntry(entry, teacherIds));
+
+  const teacherMap = await fetchTeacherNameMap(db, teacherIds);
+  return entries.map((entry) => applyTeacherNames(entry, teacherMap));
+}
+
+async function decorateChangeRequests(
+  db: DbClient,
+  requests: ScheduleChangeRequest[]
+): Promise<ScheduleChangeRequest[]> {
+  if (requests.length === 0) {
+    return [];
+  }
+
+  const teacherIds = new Set<string>();
+  requests.forEach((request) => {
+    if (request.teacherId) {
+      teacherIds.add(request.teacherId);
+    }
+    collectTeacherIdsFromEntry(request.originalEntry, teacherIds);
+    if (request.currentEntry) {
+      collectTeacherIdsFromEntry(request.currentEntry, teacherIds);
+    }
+  });
+
+  const teacherMap = await fetchTeacherNameMap(db, teacherIds);
+  return requests.map((request) => {
+    const currentEntry = request.currentEntry
+      ? applyTeacherNames(request.currentEntry, teacherMap)
+      : request.currentEntry === null
+      ? null
+      : undefined;
+    return {
+      ...request,
+      teacherName: teacherMap.get(request.teacherId) ?? null,
+      originalEntry: applyTeacherNames(request.originalEntry, teacherMap),
+      currentEntry
+    };
+  });
+}
+
+function collectTeacherIdsFromEntry(entry: ScheduleEntry | ScheduleBody, target: Set<string>) {
+  if (entry.teacherId) {
+    target.add(entry.teacherId);
+  }
+  if (Array.isArray(entry.subgroups)) {
+    entry.subgroups.forEach((subgroup) => {
+      if (subgroup.teacherId) {
+        target.add(subgroup.teacherId);
+      }
+    });
+  }
+}
+
+function applyTeacherNames(
+  entry: ScheduleEntry,
+  teacherMap: Map<string, string | null>
+): ScheduleEntry {
+  const teacherName = teacherMap.get(entry.teacherId) ?? null;
+  let subgroups: ScheduleSubgroup[] | null | undefined;
+
+  if (Array.isArray(entry.subgroups)) {
+    subgroups = entry.subgroups.map((subgroup) => ({
+      ...subgroup,
+      teacherName: teacherMap.get(subgroup.teacherId) ?? null
+    }));
+  } else if (entry.subgroups === null) {
+    subgroups = null;
+  } else {
+    subgroups = undefined;
+  }
+
+  return {
+    ...entry,
+    teacherName,
+    subgroups
+  };
+}
+
+async function fetchTeacherNameMap(
+  db: DbClient,
+  teacherIds: Set<string>
+): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>();
+  const unique = Array.from(teacherIds).filter((id) => id && id.trim().length > 0);
+  if (unique.length === 0) {
+    return map;
+  }
+
+  const placeholders = unique.map(() => "?").join(", ");
+  const rows = await db.all<TeacherNameRow[]>(
+    `SELECT username, fullName FROM users WHERE username IN (${placeholders})`,
+    ...unique
+  );
+
+  unique.forEach((username) => map.set(username, null));
+  rows.forEach((row) => {
+    map.set(row.username, row.fullName ?? null);
+  });
+
+  return map;
+}
+
+type EntryLike = ScheduleEntry | ScheduleBody;
+
+type ScheduleConflict = {
+  type: "teacher" | "classroom";
+  teacherId: string;
+  teacherName: string | null;
+  existingClassroom: string;
+  candidateClassroom: string;
+  dayOfWeek: number;
+  timeSlot: TimeSlot;
+  weekType: WeekVariant;
+  entryId: number;
+  entryGroupId: string;
+  entrySubject: string;
+  subgroupName?: string;
+};
+
+type Assignment = {
+  teacherId: string;
+  classroom: string;
+  subgroupName?: string;
+};
+
+function collectAssignments(entry: EntryLike): Assignment[] {
+  const assignments: Assignment[] = [];
+
+  assignments.push({
+    teacherId: entry.teacherId,
+    classroom: entry.classroom
+  });
+
+  if (Array.isArray(entry.subgroups)) {
+    entry.subgroups.forEach((subgroup) => {
+      assignments.push({
+        teacherId: subgroup.teacherId,
+        classroom: subgroup.classroom,
+        subgroupName: subgroup.name
+      });
+    });
+  }
+
+  return assignments;
+}
+
+function dedupeConflicts(conflicts: ScheduleConflict[]): ScheduleConflict[] {
+  const map = new Map<string, ScheduleConflict>();
+  conflicts.forEach((conflict) => {
+    const key = [
+      conflict.type,
+      conflict.teacherId,
+      conflict.existingClassroom,
+      conflict.candidateClassroom,
+      conflict.entryId,
+      conflict.subgroupName ?? ""
+    ].join("|");
+    if (!map.has(key)) {
+      map.set(key, conflict);
+    }
+  });
+  return Array.from(map.values());
+}
+
+async function findScheduleConflicts(
+  db: DbClient,
+  candidate: EntryLike,
+  skipId?: number
+): Promise<ScheduleConflict[]> {
+  const rows = await db.all<ScheduleRow[]>(
+    `SELECT * FROM schedule WHERE dayOfWeek = ? AND timeSlot = ? AND weekType = ?${
+      typeof skipId === "number" ? " AND id <> ?" : ""
+    }`,
+    candidate.dayOfWeek,
+    candidate.timeSlot,
+    candidate.weekType,
+    ...(typeof skipId === "number" ? [skipId] : [])
+  );
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const existingEntries = rows.map(mapScheduleRow);
+  const teacherIds = new Set<string>();
+  collectTeacherIdsFromEntry(candidate, teacherIds);
+  existingEntries.forEach((entry) => collectTeacherIdsFromEntry(entry, teacherIds));
+  const teacherMap = await fetchTeacherNameMap(db, teacherIds);
+
+  const candidateAssignments = collectAssignments(candidate).map((assignment) => ({
+    ...assignment,
+    teacherName: teacherMap.get(assignment.teacherId) ?? null
+  }));
+
+  const conflicts: ScheduleConflict[] = [];
+
+  existingEntries.forEach((entry) => {
+    const existingAssignments = collectAssignments(entry).map((assignment) => ({
+      ...assignment,
+      teacherName: teacherMap.get(assignment.teacherId) ?? null
+    }));
+
+    existingAssignments.forEach((existingAssignment) => {
+      candidateAssignments.forEach((candidateAssignment) => {
+        if (existingAssignment.teacherId === candidateAssignment.teacherId) {
+          conflicts.push({
+            type: "teacher",
+            teacherId: candidateAssignment.teacherId,
+            teacherName:
+              candidateAssignment.teacherName ?? existingAssignment.teacherName ?? null,
+            existingClassroom: existingAssignment.classroom,
+            candidateClassroom: candidateAssignment.classroom,
+            dayOfWeek: candidate.dayOfWeek,
+            timeSlot: candidate.timeSlot,
+            weekType: candidate.weekType,
+            entryId: entry.id ?? 0,
+            entryGroupId: entry.groupId,
+            entrySubject: entry.subject,
+            subgroupName: existingAssignment.subgroupName
+          });
+        }
+
+        if (existingAssignment.classroom === candidateAssignment.classroom) {
+          conflicts.push({
+            type: "classroom",
+            teacherId: existingAssignment.teacherId,
+            teacherName: existingAssignment.teacherName ?? null,
+            existingClassroom: existingAssignment.classroom,
+            candidateClassroom: candidateAssignment.classroom,
+            dayOfWeek: candidate.dayOfWeek,
+            timeSlot: candidate.timeSlot,
+            weekType: candidate.weekType,
+            entryId: entry.id ?? 0,
+            entryGroupId: entry.groupId,
+            entrySubject: entry.subject,
+            subgroupName: existingAssignment.subgroupName
+          });
+        }
+      });
+    });
+  });
+
+  return dedupeConflicts(conflicts);
+}
+
+export default router;

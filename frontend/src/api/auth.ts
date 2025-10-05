@@ -1,0 +1,23 @@
+import api from "./client";
+import type {
+  AuthResponse,
+  LoginRequest,
+  ProfileUpdatePayload,
+  RegisterRequest,
+  User
+} from "../types";
+
+export const registerUser = async (payload: RegisterRequest) => {
+  const { data } = await api.post<User>("/auth/register", payload);
+  return data;
+};
+
+export const loginUser = async (payload: LoginRequest) => {
+  const { data } = await api.post<AuthResponse>("/auth/login", payload);
+  return data;
+};
+
+export const updateProfile = async (payload: ProfileUpdatePayload) => {
+  const { data } = await api.patch<User>("/auth/profile", payload);
+  return data;
+};
