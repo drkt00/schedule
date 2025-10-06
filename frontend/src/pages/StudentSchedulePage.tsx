@@ -45,6 +45,8 @@ const StudentSchedulePage = () => {
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [savingGroup, setSavingGroup] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState<number>(0);
+  const [autoRefreshRequests, setAutoRefreshRequests] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isEditingGroup, setIsEditingGroup] = useState<boolean>(() => !user?.groupId);
   const [viewMode, setViewMode] = useState<"day" | "week">("day");
@@ -56,7 +58,31 @@ const StudentSchedulePage = () => {
     if (!user?.groupId) {
       setIsEditingGroup(true);
     }
+    // no student-level stream selection anymore; stream is managed by деканат/editor
   }, [user?.groupId]);
+
+  useEffect(() => {
+    let tid: number | undefined;
+    const loadCount = async () => {
+      try {
+        // lazy require to avoid cyclic imports at module load
+        const mod = await import("../api/schedule");
+        const count = await mod.fetchPendingChangeRequestsCount();
+        setPendingRequestsCount(count);
+      } catch (e) {
+        // ignore
+      }
+    };
+    if (autoRefreshRequests) {
+      void loadCount();
+      tid = window.setInterval(loadCount, 30_000);
+    }
+    return () => {
+      if (tid) {
+        clearInterval(tid);
+      }
+    };
+  }, [autoRefreshRequests]);
 
   useEffect(() => {
     const loadGroups = async () => {
@@ -278,6 +304,9 @@ const StudentSchedulePage = () => {
           {user && (
             <p className="student-header__subtitle">
               {user.fullName ? `${user.fullName} (${ROLE_LABEL[user.role]})` : `${user.username} (${ROLE_LABEL[user.role]})`}
+              {user.role !== "student" && (
+                <span className="request-badge" title="Кількість очікуваних запитів"> {pendingRequestsCount} </span>
+              )}
             </p>
           )}
           {status && <p className="status-message">{status}</p>}
@@ -285,14 +314,33 @@ const StudentSchedulePage = () => {
         </div>
         <div className="student-header__actions">
           {hasGroup && (
-            <button type="button" onClick={handleRefresh} disabled={loadingSchedule}>
+            <button type="button" className="btn btn--secondary" onClick={handleRefresh} disabled={loadingSchedule}>
               Оновити розклад
             </button>
           )}
-          <button type="button" className="secondary" onClick={() => setIsEditingGroup(true)}>
+          {user && user.role !== "student" && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button type="button" onClick={async () => {
+                try {
+                  const mod = await import("../api/schedule");
+                  const count = await mod.fetchPendingChangeRequestsCount();
+                  setPendingRequestsCount(count);
+                } catch (e) {
+                  // ignore
+                }
+              }}>
+                Оновити запити
+              </button>
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input type="checkbox" checked={autoRefreshRequests} onChange={(e) => setAutoRefreshRequests(e.target.checked)} />
+                <span className="small">Авто</span>
+              </label>
+            </div>
+          )}
+          <button type="button" className="btn btn--ghost" onClick={() => setIsEditingGroup(true)}>
             Змінити групу
           </button>
-          <button type="button" className="ghost" onClick={handleSignOut}>
+          <button type="button" className="btn btn--ghost" onClick={handleSignOut}>
             Вийти
           </button>
         </div>
@@ -325,13 +373,13 @@ const StudentSchedulePage = () => {
                 </select>
               </label>
               <div className="student-group-actions">
-                <button type="submit" disabled={savingGroup}>
+                <button type="submit" className="btn btn--primary" disabled={savingGroup}>
                   {savingGroup ? "Зберігаємо…" : "Зберегти"}
                 </button>
                 {hasGroup && (
                   <button
                     type="button"
-                    className="secondary"
+                    className="btn btn--ghost"
                     onClick={() => {
                       setSelectedGroup(user?.groupId ?? "");
                       setIsEditingGroup(false);
@@ -398,6 +446,9 @@ const StudentSchedulePage = () => {
                       ))}
                     </select>
                   </label>
+                </div>
+                <div className="student-controls__group">
+                  {/* Student-facing stream control removed per UX change; streams are managed by деканат/editor */}
                 </div>
                 {viewMode === "day" && (
                   <div className="student-controls__group">

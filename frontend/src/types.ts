@@ -81,9 +81,16 @@ export interface ScheduleEntry {
   lessonType: LessonType;
   teacherName?: string | null;
   subgroups?: ScheduleSubgroup[] | null;
+  // When true, indicates this is a stream lecture
+  isStreamLecture?: boolean | null;
 }
 
-export interface SchedulePayload extends Omit<ScheduleEntry, "id"> {}
+export interface SchedulePayload extends Omit<ScheduleEntry, "id"> {
+  // When true, allow multiple groups in the same classroom for this entry (editor/dean control)
+  allowClassroomOverlap?: boolean | null;
+  // When true, this entry is a stream lecture (visual indicator)
+  isStreamLecture?: boolean | null;
+}
 
 export interface ScheduleConflict {
   type: "teacher" | "classroom";
@@ -119,6 +126,7 @@ export interface ScheduleChangeRequest {
   note: string | null;
   changes: ScheduleChangeDiff;
   subgroupName?: string | null;
+  stream?: string | null;
   createdAt: string;
   resolvedAt: string | null;
   resolvedBy: string | null;
@@ -132,6 +140,10 @@ export interface CreateChangeRequestPayload {
   changes: ScheduleChangeDiff;
   note?: string;
   subgroupName?: string | null;
+  stream?: string | null;
+  remove?: boolean | null;
+  allowClassroomOverlap?: boolean | null;
+  isStreamLecture?: boolean | null;
 }
 
 export interface ChangeRequestActionPayload {

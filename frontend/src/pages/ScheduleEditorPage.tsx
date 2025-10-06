@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
   createScheduleEntry,
   deleteScheduleEntry,
@@ -15,13 +15,15 @@ import type {
   ScheduleEntry,
   SchedulePayload,
   TimeSlot,
-  WeekVariant
+  WeekVariant,
+  AcademicGroup
 } from "../types";
 import { TIME_SLOTS, WEEK_VARIANT_LABEL, WEEK_VARIANTS } from "../types";
 import ScheduleBoard from "../components/ScheduleBoard";
 import ScheduleForm from "../components/ScheduleForm";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
+import { fetchGroups } from "../api/meta";
 
 const ScheduleEditorPage = () => {
   const { user, clearAuth } = useAuthStore();
@@ -29,6 +31,7 @@ const ScheduleEditorPage = () => {
   const hasDeanAccess = isDean(user?.role);
   const navigate = useNavigate();
   const [entries, setEntries] = useState<ScheduleEntry[]>([]);
+  const [allGroups, setAllGroups] = useState<AcademicGroup[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<ScheduleEntry | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [groupIdFilter, setGroupIdFilter] = useState(user?.groupId ?? "");
@@ -57,8 +60,36 @@ const ScheduleEditorPage = () => {
 
   useEffect(() => {
     void loadData(groupIdFilter || undefined);
+    // fetch all groups proactively so editor can show them in filters and form without opening
+    void (async () => {
+      try {
+        const groups = await fetchGroups();
+        setAllGroups(groups);
+      } catch (e) {
+        // ignore
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // If opened with ?scheduleId=..., open the form for editing after data loads
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const scheduleIdParam = params.get("scheduleId");
+    if (!scheduleIdParam) return;
+    const id = Number(scheduleIdParam);
+    if (Number.isNaN(id)) return;
+    const entry = entries.find((e) => e.id === id);
+    if (entry) {
+      setSelectedEntry(entry);
+      setFormError(null);
+      setConflicts(null);
+      setIsFormOpen(true);
+    }
+    // remove param from URL so repeated navigation doesn't reopen
+    params.delete("scheduleId");
+    window.history.replaceState({}, "", `${location.pathname}${params.toString() ? "?" + params.toString() : ""}`);
+  }, [entries]);
 
   const timeSlots = useMemo(() => {
     const unique = new Set<TimeSlot>(TIME_SLOTS);
@@ -193,13 +224,13 @@ const ScheduleEditorPage = () => {
         </div>
         <div className="editor-header__actions">
           {hasAdminAccess && (
-            <button onClick={() => navigate("/admin")}>Адмін панель</button>
+            <button className="btn btn--secondary" onClick={() => navigate("/admin")}>Адмін панель</button>
           )}
           {hasDeanAccess && (
-            <button onClick={() => navigate("/dean")}>Запити викладачів</button>
+            <button className="btn btn--secondary" onClick={() => navigate("/dean")}>Запити викладачів</button>
           )}
           <button
-            className="secondary"
+            className="btn btn--ghost"
             onClick={() => {
               clearAuth();
               navigate("/");
@@ -221,7 +252,7 @@ const ScheduleEditorPage = () => {
               placeholder="Наприклад, КН-21"
             />
           </label>
-          <button onClick={() => void loadData(groupIdFilter || undefined)}>Завантажити</button>
+          <button className="btn btn--secondary" onClick={() => void loadData(groupIdFilter || undefined)}>Завантажити</button>
         </div>
         <div className="control-group">
           <label>
@@ -238,7 +269,7 @@ const ScheduleEditorPage = () => {
               ))}
             </select>
           </label>
-          <button className="primary" onClick={handleOpenCreate}>
+          <button className="btn btn--primary" onClick={handleOpenCreate}>
             Додати пару
           </button>
         </div>
@@ -247,18 +278,27 @@ const ScheduleEditorPage = () => {
       {loading && <p>Завантаження...</p>}
       {status && !loading && <p>{status}</p>}
       {error && <p className="error-message">{error}</p>}
-      {conflicts && conflicts.length > 0 && (
-        <div className="conflict-summary" role="alert">
-          <h2>Конфлікти розкладу</h2>
-          <ul>
-            {conflicts.map((conflict, index) => (
-              <li key={`${conflict.entryId}-${conflict.type}-${conflict.subgroupName ?? "main"}-${index}`}>
-                {describeScheduleConflict(conflict)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {conflicts && conflicts.length > 0 && (() => {
+        const seen = new Set<string>();
+        const unique = conflicts.filter((c) => {
+          const msg = describeScheduleConflict(c);
+          if (seen.has(msg)) return false;
+          seen.add(msg);
+          return true;
+        });
+        return (
+          <div className="conflict-summary" role="alert">
+            <h2>Конфлікти розкладу</h2>
+            <ul>
+              {unique.map((conflict, index) => (
+                <li key={`${conflict.entryId}-${conflict.type}-${conflict.subgroupName ?? "main"}-${index}`}>
+                  {describeScheduleConflict(conflict)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
 
       <DndProvider backend={HTML5Backend}>
         <div className={`schedule-variant-layout variant-count-${variantsToRender.length}`}>
@@ -287,7 +327,10 @@ const ScheduleEditorPage = () => {
         initialData={selectedEntry ?? undefined}
         errorMessage={formError}
         conflicts={conflicts}
-      />
+    // provide groups so the form can render group list immediately
+    allGroups={allGroups}
+    currentUserRole={user?.role ?? null}
+  />
     </div>
   );
 };

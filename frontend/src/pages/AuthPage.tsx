@@ -124,7 +124,7 @@ const AuthPage = () => {
               Після реєстрації роль призначить адміністратор, а групу ви оберете у профілі.
             </p>
           )}
-          <button type="submit" disabled={isSubmitting}>
+          <button type="submit" className={mode === "login" ? "btn btn--primary" : "btn btn--secondary"} disabled={isSubmitting}>
             {isSubmitting ? "Обробка..." : mode === "login" ? "Увійти" : "Зареєструватися"}
           </button>
         </form>

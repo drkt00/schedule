@@ -60,6 +60,7 @@ export interface ScheduleEntry {
   lessonType: LessonType;
   teacherName?: string | null;
   subgroups?: ScheduleSubgroup[] | null;
+  isStreamLecture?: boolean | null;
 }
 
 export type ChangeRequestStatus = "pending" | "approved" | "rejected";
@@ -81,6 +82,7 @@ export interface ScheduleChangeRequest {
   note: string | null;
   changes: ScheduleChangeDiff;
   subgroupName?: string | null;
+  stream?: string | null;
   createdAt: string;
   resolvedAt: string | null;
   resolvedBy: string | null;

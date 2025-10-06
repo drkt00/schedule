@@ -36,6 +36,7 @@ type ChangeRequestRow = {
   payload: string;
   note: string | null;
   subgroupName: string | null;
+  stream: string | null;
   originalEntry: string;
   resolutionNote: string | null;
   resolvedBy: string | null;
@@ -60,6 +61,8 @@ interface CreateChangeRequestBody extends ChangeRequestPayloadBody {
   note?: unknown;
   subgroupName?: unknown;
   changes?: ChangeRequestPayloadBody;
+  remove?: unknown;
+  allowClassroomOverlap?: unknown;
 }
 
 interface ChangeRequestActionBody {
@@ -108,6 +111,39 @@ router.get(
       return res.json(enriched);
     } catch (error) {
       console.error("Schedule list error", error);
+          const countOnly = pickSingleQueryValue(req.query.countOnly as any);
+    }
+  }
+);
+
+router.delete(
+  "/:id(\\d+)",
+  requireDeanOrAdmin,
+  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
+    const id = Number(req.params.id);
+
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ message: "Invalid schedule id" });
+    }
+
+    try {
+      const db = await getDb();
+      const existing = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        id
+      );
+
+      if (!existing) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      await db.run("DELETE FROM schedule WHERE id = ?", id);
+
+      await recordAuditLog(db, req.user, "delete", "schedule", id, mapScheduleRow(existing));
+
+      return res.status(204).send();
+    } catch (error) {
+      console.error("Schedule delete error", error);
       return res.status(500).json({ message: "Internal server error" });
     }
   }
@@ -168,8 +204,8 @@ router.post(
       try {
         await ensureSubjectsForEntry(db, entry);
         const result = await db.run(
-          `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.groupId,
           entry.subject,
           entry.teacherId,
@@ -178,7 +214,8 @@ router.post(
           entry.timeSlot,
           entry.weekType,
           entry.lessonType,
-          serializeSubgroups(entry.subgroups)
+          serializeSubgroups(entry.subgroups),
+          entry.isStreamLecture ? 1 : 0
         );
 
         let syncedRows = 0;
@@ -246,7 +283,7 @@ router.put(
       try {
         await ensureSubjectsForEntry(db, entry);
         const result = await db.run(
-          `UPDATE schedule SET groupId = ?, subject = ?, teacherId = ?, classroom = ?, dayOfWeek = ?, timeSlot = ?, weekType = ?, lessonType = ?, subgroups = ?
+          `UPDATE schedule SET groupId = ?, subject = ?, teacherId = ?, classroom = ?, dayOfWeek = ?, timeSlot = ?, weekType = ?, lessonType = ?, subgroups = ?, isStreamLecture = ?
            WHERE id = ?`,
           entry.groupId,
           entry.subject,
@@ -257,6 +294,7 @@ router.put(
           entry.weekType,
           entry.lessonType,
           serializeSubgroups(entry.subgroups),
+          entry.isStreamLecture ? 1 : 0,
           id
         );
 
@@ -279,48 +317,15 @@ router.put(
           syncedRows
         });
 
-  await db.run("COMMIT");
-  const [responseEntry] = await decorateScheduleEntries(db, [{ ...entry, id }]);
-  return res.json(responseEntry);
+        await db.run("COMMIT");
+        const [responseEntry] = await decorateScheduleEntries(db, [{ ...entry, id }]);
+        return res.json(responseEntry);
       } catch (error) {
         await db.run("ROLLBACK");
         throw error;
       }
     } catch (error) {
       console.error("Schedule update error", error);
-      return res.status(500).json({ message: "Internal server error" });
-    }
-  }
-);
-
-router.delete(
-  "/:id(\\d+)",
-  requireDeanOrAdmin,
-  async (req: AuthenticatedRequest<unknown, { id: string }>, res: Response) => {
-    const id = Number(req.params.id);
-
-    if (Number.isNaN(id)) {
-      return res.status(400).json({ message: "Invalid schedule id" });
-    }
-
-    try {
-      const db = await getDb();
-      const existing = await db.get<ScheduleRow | undefined>(
-        "SELECT * FROM schedule WHERE id = ?",
-        id
-      );
-
-      if (!existing) {
-        return res.status(404).json({ message: "Schedule entry not found" });
-      }
-
-      await db.run("DELETE FROM schedule WHERE id = ?", id);
-
-      await recordAuditLog(db, req.user, "delete", "schedule", id, mapScheduleRow(existing));
-
-      return res.status(204).send();
-    } catch (error) {
-      console.error("Schedule delete error", error);
       return res.status(500).json({ message: "Internal server error" });
     }
   }
@@ -358,15 +363,15 @@ router.get(
       let rows: ChangeRequestRow[] = [];
       if (isTeacher) {
         rows = await db.all<ChangeRequestRow[]>(
-          `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
-             FROM schedule_change_requests
-            WHERE teacherId = ?
-            ORDER BY createdAt DESC`,
+       `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+         FROM schedule_change_requests
+        WHERE teacherId = ?
+        ORDER BY createdAt DESC`,
           req.user.username
         );
       } else if (req.user.role === "dean" || req.user.role === "admin") {
         const params: Array<string> = [];
-        let query = `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt FROM schedule_change_requests`;
+  let query = `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt FROM schedule_change_requests`;
         if (status) {
           query += " WHERE status = ?";
           params.push(status);
@@ -375,6 +380,13 @@ router.get(
         rows = await db.all<ChangeRequestRow[]>(query, ...params);
       } else {
         return res.status(403).json({ message: "Forbidden" });
+      }
+
+      // support countOnly param to return only the count for pending requests
+  const countOnly = pickSingleQueryValue(req.query.countOnly as any);
+      if (countOnly === "1") {
+        const cnt = rows.length;
+        return res.json({ count: cnt });
       }
 
       const requests = await Promise.all(
@@ -452,19 +464,27 @@ router.post(
         return res.status(409).json({ message: "Запит уже створено і очікує на розгляд" });
       }
 
+      // wrap changes and flags into a single payload object to allow future extensions
+      const envelope = {
+        changes,
+        remove: Boolean((req.body as any).remove) || undefined,
+        allowClassroomOverlap: Boolean((req.body as any).allowClassroomOverlap) || undefined
+      };
+
       const insert = await db.run(
-        `INSERT INTO schedule_change_requests (scheduleId, teacherId, status, payload, note, subgroupName, originalEntry)
-         VALUES (?, ?, 'pending', ?, ?, ?, ?)`,
+        `INSERT INTO schedule_change_requests (scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry)
+         VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`,
         scheduleId,
         req.user.username,
-        JSON.stringify(changes),
+        JSON.stringify(envelope),
         note ?? null,
         normalizedSubgroup ?? null,
+        ensureString((req.body as any).stream) ?? null,
         JSON.stringify(entry)
       );
 
       const newRow = await db.get<ChangeRequestRow | undefined>(
-        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
            FROM schedule_change_requests
           WHERE id = ?`,
         insert.lastID
@@ -506,7 +526,7 @@ router.post(
     try {
       const db = await getDb();
       const row = await db.get<ChangeRequestRow | undefined>(
-        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
            FROM schedule_change_requests
           WHERE id = ?`,
         requestId
@@ -544,11 +564,25 @@ router.post(
 
       const updatedEntry = applyChangesToEntry(entry, payload, row.subgroupName ?? undefined);
 
-      const conflicts = await findScheduleConflicts(db, updatedEntry, row.scheduleId);
-      if (conflicts.length > 0) {
+  // if payload envelope requested allowClassroomOverlap, pass that through to conflict checker
+  const envelope = parseStoredChangePayload(row.payload);
+  const allowOverlap = (envelope as any).allowClassroomOverlap === true;
+
+  const conflicts = await findScheduleConflicts(
+    db,
+    updatedEntry,
+    row.scheduleId,
+    row.stream ?? undefined
+  );
+
+      // if allowOverlap is set, filter out classroom conflicts
+      const effectiveConflicts = allowOverlap
+        ? conflicts.filter((c) => c.type !== "classroom")
+        : conflicts;
+      if (effectiveConflicts.length > 0) {
         return res.status(409).json({
           message: "Вибраний час конфліктує з існуючим розкладом",
-          conflicts
+          conflicts: effectiveConflicts
         });
       }
 
@@ -584,12 +618,24 @@ router.post(
           updateParams.push(serializedSubgroups);
         }
 
-        if (updateColumns.length > 0) {
+        if ((envelope as any).remove) {
+          // perform removal: either entire entry or subgroup
+          if (row.subgroupName) {
+            // remove subgroup from schedule
+            const serializedSubgroups = serializeSubgroups(updatedEntry.subgroups ?? null);
+            await db.run(`UPDATE schedule SET subgroups = ? WHERE id = ?`, serializedSubgroups, row.scheduleId);
+          } else {
+            // remove whole schedule entry
+            await db.run(`DELETE FROM schedule WHERE id = ?`, row.scheduleId);
+          }
+        } else {
+          if (updateColumns.length > 0) {
           updateParams.push(row.scheduleId);
           await db.run(
             `UPDATE schedule SET ${updateColumns.join(", ")} WHERE id = ?`,
             ...updateParams
           );
+          }
         }
 
         await db.run(
@@ -617,7 +663,7 @@ router.post(
         await db.run("COMMIT");
 
         const refreshed = await db.get<ChangeRequestRow | undefined>(
-          `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+          `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
              FROM schedule_change_requests
             WHERE id = ?`,
           row.id
@@ -657,7 +703,7 @@ router.post(
     try {
       const db = await getDb();
       const row = await db.get<ChangeRequestRow | undefined>(
-        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
            FROM schedule_change_requests
           WHERE id = ?`,
         requestId
@@ -691,7 +737,7 @@ router.post(
       });
 
       const refreshed = await db.get<ChangeRequestRow | undefined>(
-        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
+        `SELECT id, scheduleId, teacherId, status, payload, note, subgroupName, stream, originalEntry, resolutionNote, resolvedBy, resolvedAt, createdAt
            FROM schedule_change_requests
           WHERE id = ?`,
         row.id
@@ -857,6 +903,7 @@ async function normalizeScheduleBody(
   }
 
   const resolvedLessonType = normalizedSubgroups?.[0]?.lessonType ?? initialLessonType;
+  const isStreamLecture = Boolean((body as any).isStreamLecture);
 
   return {
     groupId,
@@ -868,6 +915,7 @@ async function normalizeScheduleBody(
     weekType: weekType as ScheduleBody["weekType"],
     lessonType: resolvedLessonType,
     subgroups: normalizedSubgroups ?? null
+    ,isStreamLecture
   };
 }
 
@@ -1222,6 +1270,10 @@ function normalizeChangeDiff(raw: unknown): ScheduleChangeDiff {
 function parseStoredChangePayload(text: string): ScheduleChangeDiff {
   try {
     const parsed = JSON.parse(text) as unknown;
+    // support envelope format { changes: { ... }, remove: bool, allowClassroomOverlap: bool }
+    if (parsed && typeof parsed === "object" && (parsed as any).changes && typeof (parsed as any).changes === "object") {
+      return normalizeChangeDiff((parsed as any).changes);
+    }
     return normalizeChangeDiff(parsed);
   } catch (error) {
     console.warn("Failed to parse stored change payload", error);
@@ -1317,6 +1369,14 @@ function mapChangeRequestRow(
   const status = ensureChangeStatus(row.status) ?? "pending";
   const changes = parseStoredChangePayload(row.payload);
   const originalEntry = parseScheduleEntrySnapshot(row.originalEntry, row.scheduleId);
+  // envelope may contain flags
+  const envelope: any = (() => {
+    try {
+      return JSON.parse(row.payload);
+    } catch (e) {
+      return { changes };
+    }
+  })();
 
   return {
     id: row.id,
@@ -1324,15 +1384,19 @@ function mapChangeRequestRow(
     teacherId: row.teacherId,
     status,
     note: row.note,
-    changes,
+    changes: envelope.changes ?? changes,
     subgroupName: row.subgroupName ?? undefined,
+    stream: row.stream ?? undefined,
     createdAt: row.createdAt,
     resolvedAt: row.resolvedAt,
     resolvedBy: row.resolvedBy,
     resolutionNote: row.resolutionNote,
     originalEntry,
-    currentEntry: currentEntry ?? undefined
-  };
+    currentEntry: currentEntry ?? undefined,
+    // interpret envelope flags
+    removalRequested: Boolean(envelope.remove),
+    allowClassroomOverlap: Boolean(envelope.allowClassroomOverlap)
+  } as unknown as ScheduleChangeRequest & { removalRequested?: boolean; allowClassroomOverlap?: boolean };
 }
 
 type TeacherNameRow = {
@@ -1438,10 +1502,12 @@ async function fetchTeacherNameMap(
     return map;
   }
 
-  const placeholders = unique.map(() => "?").join(", ");
+  // limit number of ids used in IN(...) to prevent extremely long queries
+  const safeIds = unique.slice(0, 200);
+  const placeholders = safeIds.map(() => "?").join(", ");
   const rows = await db.all<TeacherNameRow[]>(
     `SELECT username, fullName FROM users WHERE username IN (${placeholders})`,
-    ...unique
+    ...safeIds
   );
 
   unique.forEach((username) => map.set(username, null));
@@ -1517,7 +1583,9 @@ function dedupeConflicts(conflicts: ScheduleConflict[]): ScheduleConflict[] {
 async function findScheduleConflicts(
   db: DbClient,
   candidate: EntryLike,
-  skipId?: number
+  skipId?: number,
+  candidateStream?: string | undefined,
+  allowClassroomOverlap?: boolean
 ): Promise<ScheduleConflict[]> {
   const rows = await db.all<ScheduleRow[]>(
     `SELECT * FROM schedule WHERE dayOfWeek = ? AND timeSlot = ? AND weekType = ?${
@@ -1547,6 +1615,14 @@ async function findScheduleConflicts(
   const conflicts: ScheduleConflict[] = [];
 
   existingEntries.forEach((entry) => {
+    // derive a stream identifier from groupId suffix (heuristic)
+    const parts = entry.groupId ? entry.groupId.split(/[-_]/) : [];
+    const existingStream = parts.length > 0 ? parts[parts.length - 1] : null;
+
+    // if both candidate and existing have streams and they differ, skip this existing entry
+    if (candidateStream && existingStream && candidateStream !== existingStream) {
+      return;
+    }
     const existingAssignments = collectAssignments(entry).map((assignment) => ({
       ...assignment,
       teacherName: teacherMap.get(assignment.teacherId) ?? null
@@ -1554,7 +1630,16 @@ async function findScheduleConflicts(
 
     existingAssignments.forEach((existingAssignment) => {
       candidateAssignments.forEach((candidateAssignment) => {
-        if (existingAssignment.teacherId === candidateAssignment.teacherId) {
+        // classroom & teacher overlap logic
+        const candidateIsStream = Boolean((candidate as any).isStreamLecture);
+        const existingIsStream = Boolean((entry as any).isStreamLecture);
+        const sameTeacher = existingAssignment.teacherId === candidateAssignment.teacherId;
+        const sameSubject = (entry.subject === (candidate as any).subject) || false;
+
+        const allowOverlapForStream = candidateIsStream && existingIsStream && sameTeacher && sameSubject;
+
+        // teacher conflict: normally if same teacher -> conflict, but allow overlap for stream lectures with same teacher+subject
+        if (sameTeacher && !allowOverlapForStream) {
           conflicts.push({
             type: "teacher",
             teacherId: candidateAssignment.teacherId,
@@ -1572,7 +1657,8 @@ async function findScheduleConflicts(
           });
         }
 
-        if (existingAssignment.classroom === candidateAssignment.classroom) {
+        // classroom conflict: allow overlap in case of stream lectures when same teacher AND same subject
+        if (!allowClassroomOverlap && !allowOverlapForStream && existingAssignment.classroom === candidateAssignment.classroom) {
           conflicts.push({
             type: "classroom",
             teacherId: existingAssignment.teacherId,

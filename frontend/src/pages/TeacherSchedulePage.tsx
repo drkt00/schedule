@@ -55,6 +55,7 @@ type RequestFormState = {
   weekType: WeekVariant;
   lessonType: LessonType;
   note: string;
+  stream?: string;
 };
 
 const DEFAULT_REQUEST_FORM: RequestFormState = {
@@ -163,19 +164,25 @@ const TeacherSchedulePage = () => {
   const [error, setError] = useState<string | null>(null);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsError, setRequestsError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"schedule" | "requests">("schedule");
   const [viewMode, setViewMode] = useState<"day" | "week">("day");
   const [selectedWeekType, setSelectedWeekType] = useState<WeekVariant>(WEEK_VARIANTS[0]);
   const [selectedDay, setSelectedDay] = useState<number>(DAY_OPTIONS[0]?.value ?? 0);
   const [initialized, setInitialized] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [requestsOpen, setRequestsOpen] = useState<boolean>(false);
 
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestLesson, setRequestLesson] = useState<TeacherLesson | null>(null);
   const [requestForm, setRequestForm] = useState<RequestFormState>({
     ...DEFAULT_REQUEST_FORM
   });
+  const [requestStream, setRequestStream] = useState<string>("");
   const [requestError, setRequestError] = useState<string | null>(null);
   const [requestSubmitting, setRequestSubmitting] = useState(false);
+  const [requestIsRemoval, setRequestIsRemoval] = useState<boolean>(false);
+  // panel replaced by tab view
 
   const loadSchedule = useCallback(async () => {
     setLoading(true);
@@ -197,6 +204,8 @@ const TeacherSchedulePage = () => {
     try {
       const data = await fetchTeacherChangeRequests();
       setChangeRequests(data);
+      // unread = pending
+      setUnreadCount(data.filter((r) => r.status === "pending").length);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Не вдалося завантажити запити";
       setRequestsError(message);
@@ -314,7 +323,7 @@ const TeacherSchedulePage = () => {
     void loadChangeRequests();
   };
 
-  const openRequestModal = (lesson: TeacherLesson) => {
+  const openRequestModal = (lesson: TeacherLesson, removal = false) => {
     setRequestLesson(lesson);
     setRequestForm({
       classroom: lesson.classroom,
@@ -324,6 +333,10 @@ const TeacherSchedulePage = () => {
       lessonType: lesson.lessonType,
       note: ""
     });
+    // default stream derived from groupId suffix (kept for compatibility)
+    const parts = lesson.groupId.split("-");
+    setRequestStream(parts[parts.length - 1] ?? "");
+    setRequestIsRemoval(Boolean(removal));
     setRequestError(null);
     setRequestModalOpen(true);
   };
@@ -371,7 +384,7 @@ const TeacherSchedulePage = () => {
       changes.lessonType = requestForm.lessonType;
     }
 
-    if (Object.keys(changes).length === 0) {
+    if (Object.keys(changes).length === 0 && !requestIsRemoval) {
       setRequestError("Змініть хоча б одне поле перед відправкою.");
       return;
     }
@@ -382,10 +395,16 @@ const TeacherSchedulePage = () => {
         scheduleId: requestLesson.scheduleId,
         changes,
         note: trimmedNote ? trimmedNote : undefined,
-        subgroupName: requestLesson.subgroupName ?? undefined
+        subgroupName: requestLesson.subgroupName ?? undefined,
+        stream: requestStream ? requestStream : undefined,
+        // removal flag
+        remove: requestIsRemoval ? true : undefined
       };
       const created = await createScheduleChangeRequest(payload);
       setChangeRequests((prev) => [created, ...prev]);
+      if (created.status === "pending") {
+        setUnreadCount((n) => n + 1);
+      }
       setRequestModalOpen(false);
       setRequestLesson(null);
       setStatusMessage("Запит на зміну розкладу надіслано до деканату.");
@@ -414,7 +433,8 @@ const TeacherSchedulePage = () => {
           <p>Аудиторія: {lesson.classroom}</p>
         </div>
         <div className="teacher-lesson-card__actions">
-          <button onClick={() => openRequestModal(lesson)}>Запропонувати зміну</button>
+          <button className="btn btn--secondary" onClick={() => openRequestModal(lesson, false)}>Запропонувати зміну</button>
+          <button className="btn btn--danger" onClick={() => openRequestModal(lesson, true)}>Зняти пару</button>
         </div>
       </div>
     );
@@ -476,16 +496,17 @@ const TeacherSchedulePage = () => {
           )}
         </div>
         <div className="teacher-header__actions">
-          <button onClick={handleRefresh} disabled={loading || requestsLoading}>
+          {/* Tabs temporarily removed; keep controls minimal for now */}
+          <button className="btn btn--secondary" onClick={handleRefresh} disabled={loading || requestsLoading}>
             Оновити
           </button>
-          <button className="secondary" onClick={handleSignOut}>
+          <button className="btn btn--ghost" onClick={handleSignOut}>
             Вийти
           </button>
         </div>
       </header>
 
-      {statusMessage && <p className="status-message">{statusMessage}</p>}
+  {statusMessage && <p className="status-message">{statusMessage}</p>}
 
       <section className="teacher-controls">
         <div className="teacher-controls__group">
@@ -539,7 +560,8 @@ const TeacherSchedulePage = () => {
       </section>
 
       {loading && <p>Завантаження розкладу...</p>}
-      {error && <p className="error-message">{error}</p>}
+  {/* show schedule-related errors only in schedule tab */}
+  {activeTab === "schedule" && error && <p className="error-message">{error}</p>}
 
       {!loading && !error && (
         <section className="teacher-schedule">
@@ -609,80 +631,81 @@ const TeacherSchedulePage = () => {
         </section>
       )}
 
-      <section className="teacher-requests">
-        <header className="teacher-requests__header">
-          <h2>Запити на зміни</h2>
-        </header>
-        {requestsLoading && <p>Завантаження запитів...</p>}
-        {requestsError && <p className="error-message">{requestsError}</p>}
-        {!requestsLoading && !requestsError && changeRequests.length === 0 && (
-          <p className="teacher-empty">Запитів поки немає.</p>
-        )}
-        {!requestsLoading && !requestsError && changeRequests.length > 0 && (
-          <div className="teacher-request-list">
-            {changeRequests.map((request) => {
-              const changes = buildChangeList(request);
-              const originalSubgroup = request.subgroupName
-                ? request.originalEntry.subgroups?.find((item) => item.name === request.subgroupName)
-                : undefined;
-              return (
-                <article key={request.id} className="teacher-request-card">
-                  <header className="teacher-request-card__header">
-                    <div>
-                      <h3>
-                        {request.originalEntry.subject} — {request.originalEntry.groupId}
-                        {request.subgroupName ? ` (${request.subgroupName})` : ""}
-                      </h3>
-                      <span className="teacher-request-card__meta">
-                        Створено: {formatDateTime(request.createdAt)}
-                      </span>
-                    </div>
-                    <span className={`teacher-request-status status-${request.status}`}>
-                      {STATUS_LABEL[request.status]}
-                    </span>
-                  </header>
-                  <div className="teacher-request-card__body">
-                    {changes.length > 0 && (
-                      <ul className="teacher-request-changes">
-                        {changes.map((change) => (
-                          <li key={change.label}>
-                            <strong>{change.label}</strong>
-                            <span>
-                              {change.from} → {change.to}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {request.note && (
-                      <p className="teacher-request-note">
-                        <strong>Коментар викладача:</strong> {request.note}
-                      </p>
-                    )}
-                    {request.status !== "pending" && (
-                      <div className="teacher-request-resolution">
-                        <p>
-                          Оновлено: {formatDateTime(request.resolvedAt)}
-                          {request.resolvedBy ? ` — ${request.resolvedBy}` : ""}
-                        </p>
-                        {request.resolutionNote && (
-                          <p>
-                            <strong>Коментар деканату:</strong> {request.resolutionNote}
-                          </p>
-                        )}
+      {/* Collapsible history of teacher's change requests placed under the schedule */}
+      <section className="teacher-request-panel">
+        <button
+          className={`btn btn--ghost teacher-request-toggle ${requestsOpen ? "open" : ""}`}
+          onClick={() => setRequestsOpen((v) => !v)}
+          aria-expanded={requestsOpen}
+        >
+          <span className="toggle-label">Історія змін</span>
+          <span className="toggle-count">{changeRequests.length}</span>
+          <span className="toggle-arrow" aria-hidden />
+        </button>
+
+        <div className={`teacher-request-panel__body ${requestsOpen ? "open" : ""}`}>
+          {requestsLoading && <p>Завантаження запитів...</p>}
+          {requestsError && <p className="error-message">{requestsError}</p>}
+
+          {!requestsLoading && !requestsError && changeRequests.length === 0 && (
+            <p className="teacher-empty">Запитів поки немає.</p>
+          )}
+
+          {!requestsLoading && !requestsError && changeRequests.length > 0 && (
+            <div className="teacher-request-list">
+              {changeRequests.map((request) => {
+                const changes = buildChangeList(request);
+                const originalSubgroup = request.subgroupName
+                  ? request.originalEntry.subgroups?.find((item) => item.name === request.subgroupName)
+                  : undefined;
+                return (
+                  <article key={request.id} className="teacher-request-card">
+                    <header className="teacher-request-card__header">
+                      <div>
+                        <h3>
+                          {request.originalEntry.subject} — {request.originalEntry.groupId}
+                          {request.subgroupName ? ` (${request.subgroupName})` : ""}
+                        </h3>
+                        <span className="teacher-request-card__meta">Створено: {formatDateTime(request.createdAt)}</span>
                       </div>
-                    )}
-                    {request.status === "pending" && originalSubgroup && (
-                      <p className="teacher-request-hint">
-                        Поточна аудиторія: {originalSubgroup.classroom}
-                      </p>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
+                      <span className={`teacher-request-status status-${request.status}`}>{STATUS_LABEL[request.status]}</span>
+                    </header>
+                    <div className="teacher-request-card__body">
+                      {changes.length > 0 && (
+                        <ul className="teacher-request-changes">
+                          {changes.map((change) => (
+                            <li key={change.label}>
+                              <strong>{change.label}</strong>
+                              <span>
+                                {change.from} → {change.to}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {request.note && (
+                        <p className="teacher-request-note">
+                          <strong>Коментар викладача:</strong> {request.note}
+                        </p>
+                      )}
+                      {request.status !== "pending" && (
+                        <div className="teacher-request-resolution">
+                          <p>Оновлено: {formatDateTime(request.resolvedAt)}{request.resolvedBy ? ` — ${request.resolvedBy}` : ""}</p>
+                          {request.resolutionNote && (
+                            <p><strong>Коментар деканату:</strong> {request.resolutionNote}</p>
+                          )}
+                        </div>
+                      )}
+                      {request.status === "pending" && originalSubgroup && (
+                        <p className="teacher-request-hint">Поточна аудиторія: {originalSubgroup.classroom}</p>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </section>
 
       {requestModalOpen && requestLesson && (
@@ -763,12 +786,16 @@ const TeacherSchedulePage = () => {
                   placeholder="Опишіть причину змін"
                 />
               </label>
+              {/* Потік удалено с UI: деканат визначає потоки при обробці */}
+              {requestIsRemoval && (
+                <p className="form-hint">Цей запит призначено для зняття пари.</p>
+              )}
               {requestError && <p className="error-message">{requestError}</p>}
               <div className="modal-actions">
-                <button type="submit" disabled={requestSubmitting}>
-                  {requestSubmitting ? "Надсилання..." : "Надіслати запит"}
+                <button type="submit" className={requestIsRemoval ? "btn btn--danger" : "btn btn--primary"} disabled={requestSubmitting}>
+                  {requestSubmitting ? "Надсилання..." : requestIsRemoval ? "Надіслати запит на зняття" : "Надіслати запит"}
                 </button>
-                <button type="button" className="secondary" onClick={closeRequestModal}>
+                <button type="button" className="btn btn--ghost" onClick={closeRequestModal}>
                   Скасувати
                 </button>
               </div>

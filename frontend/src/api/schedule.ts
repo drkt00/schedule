@@ -59,6 +59,11 @@ export const fetchTeacherChangeRequests = async () => {
   return data;
 };
 
+export const fetchPendingChangeRequestsCount = async () => {
+  const { data } = await api.get<{ count: number }>("/schedule/change-requests?status=pending&countOnly=1");
+  return data.count ?? 0;
+};
+
 export const fetchChangeRequests = async (status?: ChangeRequestStatus) => {
   const params = status ? { status } : undefined;
   const { data } = await api.get<ScheduleChangeRequest[]>("/schedule/change-requests", {

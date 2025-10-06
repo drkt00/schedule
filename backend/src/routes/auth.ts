@@ -33,6 +33,9 @@ router.post("/register", async (req: Request<unknown, unknown, RegisterBody>, re
   if (!username || !password) {
     return res.status(400).json({ message: "Missing required fields" });
   }
+  if (typeof username !== "string" || username.trim().length === 0 || username.length > 100) {
+    return res.status(400).json({ message: "Invalid username" });
+  }
 
   try {
     const db = await getDb();

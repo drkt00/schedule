@@ -63,6 +63,13 @@ export async function getDb() {
         throw error;
       }
     }
+    try {
+      await db.exec(`ALTER TABLE schedule ADD COLUMN isStreamLecture INTEGER DEFAULT 0`);
+    } catch (error) {
+      if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
+        throw error;
+      }
+    }
     await db.exec(`UPDATE schedule SET lessonType = COALESCE(lessonType, 'lecture')`);
 
     await db.exec(`
@@ -93,6 +100,7 @@ export async function getDb() {
         payload TEXT NOT NULL,
         note TEXT,
         subgroupName TEXT,
+        stream TEXT,
         originalEntry TEXT NOT NULL,
         resolutionNote TEXT,
         resolvedBy TEXT,
@@ -107,6 +115,13 @@ export async function getDb() {
     await db.exec(
       `CREATE INDEX IF NOT EXISTS idx_change_requests_teacher ON schedule_change_requests (teacherId, createdAt DESC);`
     );
+    try {
+      await db.exec(`ALTER TABLE schedule_change_requests ADD COLUMN stream TEXT`);
+    } catch (error) {
+      if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
+        throw error;
+      }
+    }
 
     await db.exec(`
       CREATE TABLE IF NOT EXISTS audit_logs (

@@ -35,6 +35,8 @@ interface ScheduleFormProps {
   initialData?: ScheduleEntry;
   errorMessage?: string | null;
   conflicts?: ScheduleConflict[] | null;
+  allGroups?: AcademicGroup[];
+  currentUserRole?: string | null;
 }
 
 const dayOptions = [
@@ -107,6 +109,8 @@ const ScheduleForm = ({
   const [isLoadingSubgroups, setIsLoadingSubgroups] = useState(false);
   const [subgroupError, setSubgroupError] = useState<string | null>(null);
   const [groupOptions, setGroupOptions] = useState<AcademicGroup[]>([]);
+  const [allowOverlap, setAllowOverlap] = useState<boolean>(false);
+  const [isStreamLecture, setIsStreamLecture] = useState<boolean>(false);
   const [subjectOptions, setSubjectOptions] = useState<Subject[]>([]);
   const [teacherOptions, setTeacherOptions] = useState<TeacherSummary[]>([]);
   const groupListId = `${useId()}-groups`;
@@ -229,6 +233,8 @@ const ScheduleForm = ({
             : null
       });
       setIsSplit(Boolean(initialData.subgroups && initialData.subgroups.length === 2));
+  setAllowOverlap(Boolean((initialData as any).allowClassroomOverlap));
+  setIsStreamLecture(Boolean((initialData as any).isStreamLecture));
       queueTeacherFetch(rest.teacherId ?? "");
     } else {
       setFormState({ ...defaultState });
@@ -252,7 +258,9 @@ const ScheduleForm = ({
       try {
         const [groups, subjects] = await Promise.all([fetchGroups(), fetchSubjects()]);
         if (!cancelled) {
-          setGroupOptions(groups);
+          // if host provided pre-fetched groups via props, merge them
+          const provided = (ScheduleForm as any).props?.allGroups ?? [];
+          setGroupOptions(provided && provided.length > 0 ? provided : groups);
           setSubjectOptions(subjects);
         }
       } catch (error) {
@@ -450,6 +458,8 @@ const ScheduleForm = ({
       classroom: primary ? primary.classroom : formState.classroom,
       lessonType: primary ? primary.lessonType : formState.lessonType,
       subgroups: isSplit ? activeSubgroups : null
+      ,allowClassroomOverlap: allowOverlap ? true : undefined
+      ,isStreamLecture: isStreamLecture ? true : undefined
     };
   };
 
@@ -501,7 +511,7 @@ const ScheduleForm = ({
       <div className="modal">
         <div className="modal-header">
           <h2>{initialData ? "Редагувати пару" : "Нова пара"}</h2>
-          <button className="ghost" onClick={onClose} aria-label="Закрити">
+          <button className="btn btn--ghost" onClick={onClose} aria-label="Закрити">
             ✕
           </button>
         </div>
@@ -737,13 +747,33 @@ const ScheduleForm = ({
           </label>
 
           <div className="modal-actions">
-            <button type="button" className="ghost" onClick={onClose} disabled={isSubmitting}>
+            {/** dean-only option to allow multiple groups in same classroom for this entry */}
+            {((ScheduleForm as any).props?.currentUserRole ?? null) === "dean" && (
+              <label className="checkbox-field">
+                <input
+                  type="checkbox"
+                  checked={allowOverlap}
+                  onChange={(e) => setAllowOverlap(e.target.checked)}
+                />
+                <span>Дозволити кільком групам одну аудиторію (деканат)</span>
+              </label>
+            )}
+            {/* Потокова лекція (редактор) */}
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={isStreamLecture}
+                onChange={(e) => setIsStreamLecture(e.target.checked)}
+              />
+              <span>Потокова лекція</span>
+            </label>
+            <button type="button" className="btn btn--ghost" onClick={onClose} disabled={isSubmitting}>
               Скасувати
             </button>
             <div className="action-buttons">
               <button
                 type="button"
-                className="primary"
+                className="btn btn--primary"
                 onClick={() => void submit("current")}
                 disabled={isSubmitting}
               >
@@ -751,7 +781,7 @@ const ScheduleForm = ({
               </button>
               <button
                 type="button"
-                className="primary"
+                className="btn btn--primary"
                 onClick={() => void submit("following")}
                 disabled={isSubmitting}
               >

@@ -3,12 +3,24 @@ import { persist } from "zustand/middleware";
 const authStoreCreator = (set, _get) => ({
     user: null,
     token: null,
-    setAuth: (user, token) => set({ user, token }),
+    shouldPromptFullName: false,
+    setAuth: (user, token) => set({
+        user,
+        token,
+        shouldPromptFullName: user.role === "teacher" && !user.fullName
+    }),
     setUser: (user) => set((state) => ({
         user,
-        token: state.token
+        token: state.token,
+        // if user now has fullName, clear prompt; otherwise detect role change to teacher
+        shouldPromptFullName: user.fullName
+            ? false
+            : // if previous was non-teacher and now teacher -> prompt
+                state.user && state.user.role !== "teacher" && user.role === "teacher"
+                    ? true
+                    : state.shouldPromptFullName
     })),
-    clearAuth: () => set({ user: null, token: null })
+    clearAuth: () => set({ user: null, token: null, shouldPromptFullName: false })
 });
 export const useAuthStore = create()(persist(authStoreCreator, {
     name: "auth-storage"

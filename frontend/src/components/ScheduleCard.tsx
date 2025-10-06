@@ -31,7 +31,10 @@ const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
         </div>
       ) : (
         <>
-          <div className="schedule-card__title">{entry.subject}</div>
+          <div className="schedule-card__title">
+            {entry.subject}
+            {entry.isStreamLecture && <span className="stream-badge">Потік</span>}
+          </div>
           <div className="schedule-card__meta schedule-card__meta--summary">
             <span>Група: {entry.groupId}</span>
             <span>Тиждень: {WEEK_VARIANT_LABEL[entry.weekType]}</span>
@@ -73,8 +76,8 @@ const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
         </div>
       )}
       <div className="schedule-card__actions">
-        <button onClick={() => onEdit(entry)}>Редагувати</button>
-        <button className="danger" onClick={() => onDelete(entry.id)}>
+        <button className="btn btn--primary" onClick={() => onEdit(entry)}>Редагувати</button>
+        <button className="btn btn--danger-strong" onClick={() => onDelete(entry.id)}>
           Видалити
         </button>
       </div>

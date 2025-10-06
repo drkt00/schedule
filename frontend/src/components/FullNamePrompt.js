@@ -6,6 +6,7 @@ const MIN_LENGTH = 3;
 const FullNamePrompt = () => {
     const user = useAuthStore((state) => state.user);
     const setUser = useAuthStore((state) => state.setUser);
+    const shouldPrompt = useAuthStore((state) => state.shouldPromptFullName);
     const [fullName, setFullName] = useState("");
     const [error, setError] = useState(null);
     const [status, setStatus] = useState(null);
@@ -18,7 +19,8 @@ const FullNamePrompt = () => {
             setFullName("");
         }
     }, [user?.fullName]);
-    if (!user || user.fullName) {
+    // Only prompt when explicitly requested (role changed to teacher) and user lacks fullName
+    if (!user || user.fullName || user.role !== "teacher" || !shouldPrompt) {
         return null;
     }
     const handleSubmit = async (event) => {

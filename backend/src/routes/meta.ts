@@ -56,8 +56,10 @@ router.get(
   ) => {
     try {
       const db = await getDb();
-      const search = typeof req.query.q === "string" ? `%${req.query.q.trim()}%` : "%";
-      const limit = Number(req.query.limit) || 10;
+  const rawQ = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  const q = rawQ.length > 100 ? rawQ.slice(0, 100) : rawQ;
+  const search = q.length > 0 ? `%${q}%` : "%";
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 100);
 
       const rows = await db.all<TeacherRow[]>(
         `SELECT username, fullName

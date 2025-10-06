@@ -303,12 +303,12 @@ const DeanPage = () => {
                     </div>
                     {request.status === "pending" && (
                       <footer className="admin-request-card__actions">
-                        <button type="button" onClick={() => openActionModal(request, "approve")}>
+                        <button type="button" className="btn btn--primary" onClick={() => openActionModal(request, "approve")}>
                           Схвалити
                         </button>
                         <button
                           type="button"
-                          className="danger"
+                          className="btn btn--danger"
                           onClick={() => openActionModal(request, "reject")}
                         >
                           Відхилити

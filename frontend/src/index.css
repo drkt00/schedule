@@ -22,6 +22,55 @@ button {
   cursor: pointer;
 }
 
+/* Unified button system */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: none;
+  font-weight: 600;
+  font-size: 14px;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.btn--primary {
+  background: linear-gradient(90deg, #2563eb 0%, #7c3aed 100%);
+  color: #fff;
+}
+.btn--primary:hover:not([disabled]) {
+  filter: brightness(0.95);
+}
+
+.btn--secondary {
+  background: linear-gradient(90deg, #a78bfa 0%, #d8b4fe 100%);
+  color: #fff;
+}
+.btn--secondary:hover:not([disabled]) {
+  filter: brightness(0.96);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: #1f2933;
+  border: 1px solid rgba(31,41,51,0.08);
+}
+
+.btn--danger {
+  background: #ef4444;
+  color: #fff;
+}
+.btn--danger:hover:not([disabled]) {
+  background: #dc2626;
+}
+
 .auth-page {
   display: flex;
   align-items: center;
@@ -29,6 +78,19 @@ button {
   min-height: 100vh;
   background: linear-gradient(135deg, #60a5fa, #3b82f6);
   padding: 24px;
+}
+
+/* Badge for stream lectures */
+.stream-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  background: linear-gradient(90deg, #10b981 0%, #06b6d4 100%);
+  color: white;
+  font-size: 12px;
+  border-radius: 999px;
+  vertical-align: middle;
+  font-weight: 700;
 }
 
 .auth-card {
@@ -190,10 +252,6 @@ button {
   padding: 12px;
   border-radius: 8px;
   border: none;
-  background: #2563eb;
-  color: white;
-  font-weight: 600;
-  transition: background 0.2s ease;
 }
 
 .auth-form button[disabled] {
@@ -291,6 +349,86 @@ button {
   line-height: 1.5;
 }
 
+/* Collapsible request cards for teacher requests */
+.teacher-request-list {
+  display: grid;
+  gap: 12px;
+}
+.teacher-request-card {
+  background: white;
+  border-radius: 12px;
+  padding: 12px;
+  border: 1px solid #e6eef8;
+  box-shadow: 0 8px 20px rgba(15,23,42,0.04);
+}
+.teacher-request-card summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  padding: 6px 0;
+}
+.teacher-request-card summary::-webkit-details-marker {
+  display: none;
+}
+.teacher-request-card__meta {
+  display: block;
+  color: #64748b;
+  font-size: 13px;
+}
+.teacher-request-card details[open] {
+  /* slight uplift when open */
+  box-shadow: 0 12px 28px rgba(15,23,42,0.08);
+}
+
+/* Collapsible panel under schedule */
+.teacher-request-panel {
+  margin-top: 20px;
+}
+.teacher-request-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(31,41,51,0.06);
+}
+.teacher-request-toggle .toggle-label {
+  font-weight: 700;
+}
+.teacher-request-toggle .toggle-count {
+  background: #eef2ff;
+  color: #5b21b6;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.teacher-request-toggle .toggle-arrow {
+  width: 12px;
+  height: 12px;
+  border-right: 2px solid #64748b;
+  border-bottom: 2px solid #64748b;
+  transform: rotate(-45deg);
+  transition: transform 0.18s ease;
+  margin-left: 8px;
+}
+.teacher-request-toggle.open .toggle-arrow {
+  transform: rotate(45deg);
+}
+.teacher-request-panel__body {
+  margin-top: 12px;
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 0.22s ease, opacity 0.18s ease;
+  opacity: 0;
+}
+.teacher-request-panel__body.open {
+  max-height: 1200px;
+  opacity: 1;
+}
+
 .editor-page {
   max-width: 1200px;
   margin: 0 auto;
@@ -340,6 +478,62 @@ button {
   gap: 16px;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   margin-bottom: 24px;
+}
+
+/* Tabs for teacher page */
+.teacher-tabs {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.teacher-tab {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: #334155;
+}
+.teacher-tab--active {
+  background: linear-gradient(90deg, #2563eb 0%, #7c3aed 100%);
+  color: white;
+  box-shadow: 0 6px 16px rgba(37,99,235,0.18);
+}
+.tab-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* badge */
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: white;
+  font-weight: 700;
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+/* stronger danger variant for prominent delete */
+.btn--danger-strong {
+  background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(220,38,38,0.18);
+}
+.btn--danger-strong:hover:not([disabled]) {
+  filter: brightness(0.95);
 }
 
 .control-group {
