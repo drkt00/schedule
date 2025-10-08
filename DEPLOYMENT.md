@@ -2,6 +2,44 @@
 
 This document explains how to deploy the schedule application to a Linux VPS and keep it running automatically after updates.
 
+## 0. Quick start (tl;dr)
+
+```bash
+# 1. install prerequisites (Node.js 20, git, build-essential, sqlite3)
+# 2. clone repo
+sudo mkdir -p /var/www/schedule && sudo chown $USER:$USER /var/www/schedule
+cd /var/www/schedule
+git clone https://github.com/drkt00/schedule.git .
+
+# 3. configure environment
+cat > backend/.env <<'EOF'
+NODE_ENV=production
+PORT=4000
+JWT_SECRET=change_this_secret
+DB_FILE=/var/www/schedule/backend/data.sqlite
+EOF
+
+# 4. build everything
+chmod +x scripts/deploy.sh
+./scripts/deploy.sh
+
+# 5. create and start systemd service
+sudo nano /etc/systemd/system/schedule.service   # use template below
+sudo systemctl daemon-reload
+sudo systemctl enable --now schedule.service
+
+# 6. (optional) configure nginx reverse proxy + certbot
+```
+
+Day‑to‑day update cycle:
+
+```bash
+cd /var/www/schedule
+git pull
+./scripts/deploy.sh
+sudo systemctl restart schedule.service
+```
+
 ## 1. Server prerequisites
 
 - **Operating system:** Ubuntu 22.04 LTS (or any recent Debian/Ubuntu server).
@@ -56,6 +94,8 @@ Run the helper deploy script (installs dependencies and builds both frontend & b
 ```bash
 cd /var/www/schedule
 chmod +x scripts/deploy.sh
+# ensure the file uses Unix line-endings if cloned from Windows
+dos2unix scripts/deploy.sh 2>/dev/null || true
 ./scripts/deploy.sh
 ```
 
@@ -166,5 +206,9 @@ sqlite3 /var/www/schedule/backend/data.sqlite ".backup '/var/backups/schedule-$(
 - **Service fails immediately**: run the app manually: `cd /var/www/schedule/backend && node dist/index.js` to check for runtime errors.
 - **Frontend not served**: ensure `frontend/dist` exists and run `npm run build` in `frontend`.
 - **Database locked**: stop the service before running bulk scripts on the SQLite file.
+- **`npm install` fails**: confirm build tools are present (`sudo apt install build-essential python3 make g++`) and rerun `rm -rf node_modules package-lock.json && npm install` inside the failing package (frontend/backend).
+- **Wrong Node version**: `node -v` should print `v20.x`. If not, reinstall via NodeSource or nvm and restart the shell.
+- **Script permission denied**: re-run `chmod +x scripts/deploy.sh` and make sure the file has Unix line endings (`dos2unix scripts/deploy.sh`).
+- **Service not starting after update**: check logs with `journalctl -u schedule.service -xe`, ensure `.env` still exists, and rerun the deploy script.
 
 With these steps the project builds on a VPS and restarts automatically after each update.

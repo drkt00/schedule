@@ -54,11 +54,46 @@ npm run build
 - `JWT_SECRET` — секрет для підпису токенів
 - `DB_FILE` — шлях до файлу SQLite (за замовчуванням `data.sqlite` в каталозі `backend`)
 
-## Розгортання на VPS
+## Розгортання на VPS / онлайн
 
-Актуальний покроковий гайд дивіться у файлі [`DEPLOYMENT.md`](./DEPLOYMENT.md) — там описано встановлення залежностей, скрипт `scripts/deploy.sh`, systemd-сервіс і сценарії оновлення.
+- Повний детальний гайд: [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+- Мінімальний план для Ubuntu 22.04+ (Node.js 20, systemd):
 
-Нижче наведено мінімальний сценарій для Ubuntu 22.04+ із systemd. За потреби адаптуйте під вашу ОС.
+```bash
+# 1. клонування на сервері
+sudo mkdir -p /var/www/schedule && sudo chown $USER:$USER /var/www/schedule
+cd /var/www/schedule
+git clone https://github.com/<your-account>/schedule.git .
+
+# 2. налаштування середовища
+cat > backend/.env <<'EOF'
+NODE_ENV=production
+PORT=4000
+JWT_SECRET=change_this_secret
+DB_FILE=/var/www/schedule/backend/data.sqlite
+EOF
+
+# 3. збірка фронту+беку
+chmod +x scripts/deploy.sh
+dos2unix scripts/deploy.sh 2>/dev/null || true
+./scripts/deploy.sh
+
+# 4. запускаємо systemd сервіс (приклад у DEPLOYMENT.md)
+sudo nano /etc/systemd/system/schedule.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now schedule.service
+
+# 5. (необов'язково) налаштовуємо nginx/certbot для HTTPS
+```
+
+Після кожного оновлення проєкту на сервері достатньо виконати:
+
+```bash
+cd /var/www/schedule
+git pull
+./scripts/deploy.sh
+sudo systemctl restart schedule.service
+```
 
 ### 1. Підготовка сервера
 
@@ -75,90 +110,7 @@ nvm use 20
 # (необов'язково) встановлюємо pnpm/yarn, якщо плануєте їх використовувати
 ```
 
-### 2. Клонування коду та залежності
-
-```bash
-git clone https://github.com/<your-account>/schedule.git
-cd schedule
-
-# бекенд
-cd backend
-npm install
-
-# фронтенд
-cd ../frontend
-npm install
-```
-
-### 3. Налаштування середовища
-
-```bash
-cd ../backend
-cp .env.example .env
-nano .env   # відредагуйте PORT, JWT_SECRET, DB_FILE за потреби
-
-# для зберігання бази в окремому місці можете вказати абсолютний шлях, наприклад:
-# DB_FILE=/var/lib/schedule/data.sqlite
-```
-
-### 4. Збирання застосунку
-
-```bash
-# побудова фронтенда (результат у frontend/dist)
-cd ../frontend
-npm run build
-
-# побудова бекенда (результат у backend/dist)
-cd ../backend
-npm run build
-```
-
-Після цих команд Express автоматично почне віддавати статичні файли з `frontend/dist`,
-а API доступне як за прямими маршрутами (`/auth`, `/schedule`), так і через префікс `/api`.
-
-### 5. Запуск та перевірка
-
-```bash
-cd backend
-NODE_ENV=production npm run start
-
-# у новому терміналі: перевіряємо
-curl http://localhost:4000/health
-# має повернути {"status":"ok"}
-```
-
-Якщо ви відкриєте `http://<IP-сервера>:4000` у браузері, має відобразитися зібраний фронтенд.
-
-### 6. Сервіс під systemd (опційно)
-
-Створіть файл `/etc/systemd/system/schedule.service`:
-
-```ini
-[Unit]
-Description=Schedule fullstack app
-After=network.target
-
-[Service]
-Type=simple
-User=ubuntu
-WorkingDirectory=/home/ubuntu/schedule/backend
-ExecStart=/bin/bash -lc "source /home/ubuntu/.nvm/nvm.sh && nvm use 20 && NODE_ENV=production npm run start"
-Restart=on-failure
-Environment=PORT=4000
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Далі активуйте сервіс:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now schedule.service
-sudo systemctl status schedule.service
-```
-
-Журнали можна переглядати командою `journalctl -u schedule.service -f`.
+Окрема інструкція нижче зберігається як довідка, але переважно рекомендовано користуватися скриптом `scripts/deploy.sh` та сервісом systemd зі згаданих команд.
 
 ## Можливості бекенда
 
