@@ -4,6 +4,7 @@
 
 - **Backend**: Node.js + Express + TypeScript, SQLite, JWT-аутентифікація, bcrypt.
 - **Frontend**: React + TypeScript (Vite), React Router, Zustand, React DnD.
+- **Mobile**: Expo (React Native), React Navigation, Zustand, axios API-клієнт.
 
 ## Швидкий старт
 
@@ -13,6 +14,9 @@ cd backend
 npm install
 
 cd ../frontend
+npm install
+
+cd ../mobile
 npm install
 ```
 
@@ -28,6 +32,10 @@ npm run dev
 # фронтенд
 cd ../frontend
 npm run dev
+
+# мобільний застосунок (Expo)
+cd ../mobile
+npm run start
 ```
 
 За замовчуванням бекенд працює на `http://localhost:4000`, фронтенд — на `http://localhost:5173`. Vite проксіює API-запити на бекенд.
@@ -44,6 +52,10 @@ npm test
 cd ../frontend
 npm run lint
 npm run build
+
+# мобільний застосунок
+cd ../mobile
+npm run lint
 ```
 
 ## Конфігурація середовища
@@ -53,6 +65,48 @@ npm run build
 - `PORT` — порт HTTP-сервера (за замовчуванням `4000`)
 - `JWT_SECRET` — секрет для підпису токенів
 - `DB_FILE` — шлях до файлу SQLite (за замовчуванням `data.sqlite` в каталозі `backend`)
+
+## Мобільний застосунок (Expo)
+
+### Конфігурація API
+
+1. Створіть у каталозі `mobile` файл `.env` (або додайте змінну в CI) зі значенням
+
+  ```bash
+  EXPO_PUBLIC_API_URL="https://your-server.example.com/api"
+  ```
+
+  Якщо бекенд працює локально, у мережі потрібно проксінг/тунель (`http://<IP>:4000/api`).
+
+2. Після зміни URL перезапустіть Expo (`npx expo start --clear`), щоб нове значення потрапило до бандла.
+
+### Запуск на пристрої
+
+- `npm run start` відкриває Expo Dev Tools. Для реального пристрою проскануйте QR-код (iOS/Android) — важливо, щоб телефон і машина були в одній мережі.
+- Для емулятора використовуйте `npm run android` або `npm run ios` (потребує налаштованих SDK/Xcode).
+
+### Створення незалежної збірки
+
+1. У `mobile/app.json` замініть `extra.eas.projectId` на реальний ID вашого проєкту в Expo.
+2. Встановіть EAS CLI та увійдіть у свій акаунт:
+
+  ```bash
+  npm install -g eas-cli
+  eas login
+  ```
+
+3. Запустіть білд, щоб отримати автономний APK/AAB або IPA:
+
+  ```bash
+  cd mobile
+  eas build --platform android --profile production
+  # або для iOS (потребує акаунта Apple Developer)
+  eas build --platform ios --profile production
+  ```
+
+4. Артефакти можна завантажити з панелі Expo — їх можна інсталювати без Expo Go, тож мобільний клієнт повністю незалежний від веб-версії.
+
+EAS конфігурацію зберігає файл `mobile/eas.json`. Для внутрішніх збірок можна використати профілі `development` чи `preview`.
 
 ## Розгортання на VPS / онлайн
 

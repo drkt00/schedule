@@ -85,18 +85,23 @@ EOF
 - `JWT_SECRET` – random secret for signing authentication tokens.
 - `DB_FILE` – absolute path to the SQLite file (keeps data between deployments). The default relative `data.sqlite` works, but an absolute path makes expectations clear.
 
-Ensure the directory that holds `data.sqlite` is writable by the service user.
+Create the folder that will contain the database and give it write access to the account that runs the service (replace `www-data` if you use a different user):
+
+```bash
+sudo mkdir -p /var/www/schedule/backend
+sudo chown -R www-data:www-data /var/www/schedule/backend
+```
 
 ## 4. First build
 
 Run the helper deploy script (installs dependencies and builds both frontend & backend). The script lives at `scripts/deploy.sh`.
 
 ```bash
-cd /var/www/schedule
-chmod +x scripts/deploy.sh
-# ensure the file uses Unix line-endings if cloned from Windows
-dos2unix scripts/deploy.sh 2>/dev/null || true
-./scripts/deploy.sh
+    cd /var/www/schedule
+    chmod +x scripts/deploy.sh
+    # ensure the file uses Unix line-endings if cloned from Windows
+    dos2unix scripts/deploy.sh 2>/dev/null || true
+    ./scripts/deploy.sh
 ```
 
 This performs the following:
@@ -206,6 +211,7 @@ sqlite3 /var/www/schedule/backend/data.sqlite ".backup '/var/backups/schedule-$(
 - **Service fails immediately**: run the app manually: `cd /var/www/schedule/backend && node dist/index.js` to check for runtime errors.
 - **Frontend not served**: ensure `frontend/dist` exists and run `npm run build` in `frontend`.
 - **Database locked**: stop the service before running bulk scripts on the SQLite file.
+- **SQLite `SQLITE_CANTOPEN`**: ensure the directory defined by `DB_FILE` exists and is writable by the service user (`sudo chown -R www-data:www-data /var/www/schedule/backend`).
 - **`npm install` fails**: confirm build tools are present (`sudo apt install build-essential python3 make g++`) and rerun `rm -rf node_modules package-lock.json && npm install` inside the failing package (frontend/backend).
 - **Wrong Node version**: `node -v` should print `v20.x`. If not, reinstall via NodeSource or nvm and restart the shell.
 - **Script permission denied**: re-run `chmod +x scripts/deploy.sh` and make sure the file has Unix line endings (`dos2unix scripts/deploy.sh`).
