@@ -217,4 +217,17 @@ sqlite3 /var/www/schedule/backend/data.sqlite ".backup '/var/backups/schedule-$(
 - **Script permission denied**: re-run `chmod +x scripts/deploy.sh` and make sure the file has Unix line endings (`dos2unix scripts/deploy.sh`).
 - **Service not starting after update**: check logs with `journalctl -u schedule.service -xe`, ensure `.env` still exists, and rerun the deploy script.
 
+## 11. Mobile client (Expo)
+
+- Мобільний застосунок (`mobile/`) оновлюється окремо від бекенда та веб-фронтенда. Після зміни залежностей у репозиторії виконайте на сервері:
+
+    ```bash
+    cd /var/www/schedule/mobile
+    npm install
+    npx expo-doctor
+    ```
+
+- Для локального тестування використовуйте `npx expo start --clear`. Переконайтесь, що на пристрої встановлено Expo Go з підтримкою SDK 54 або зібраний dev client через EAS.
+- Для створення автономних APK/AAB/IPA скористайтесь інструкціями в розділі "Мобільний застосунок (Expo)" у `README.md` (EAS Build).
+
 With these steps the project builds on a VPS and restarts automatically after each update.
