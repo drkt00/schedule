@@ -4,7 +4,7 @@
 
 - **Backend**: Node.js + Express + TypeScript, SQLite, JWT-аутентифікація, bcrypt.
 - **Frontend**: React + TypeScript (Vite), React Router, Zustand, React DnD.
-- **Mobile**: Expo (React Native), React Navigation, Zustand, axios API-клієнт.
+- **Mobile**: Expo SDK 54 (React Native 0.81, React 19), React Navigation, Zustand, axios API-клієнт.
 
 ## Швидкий старт
 
@@ -67,6 +67,8 @@ npm run lint
 - `DB_FILE` — шлях до файлу SQLite (за замовчуванням `data.sqlite` в каталозі `backend`)
 
 ## Мобільний застосунок (Expo)
+
+> Застосунок використовує Expo SDK 54. Для локального тестування переконайтесь, що на пристрої встановлено Expo Go з підтримкою SDK 54 (або зберіть власний dev client через EAS).
 
 ### Конфігурація API
 
