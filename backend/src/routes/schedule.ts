@@ -825,12 +825,14 @@ function serializeSubgroups(value: ScheduleSubgroup[] | null | undefined): strin
 }
 
 function mapScheduleRow(row: ScheduleRow): ScheduleEntry {
-  const { subgroups: rawSubgroups, ...rest } = row;
+  const { subgroups: rawSubgroups, isStreamLecture, ...rest } = row;
   const parsed = parseSubgroupsFromText(rawSubgroups);
 
   return {
     ...rest,
-    subgroups: parsed ?? undefined
+    subgroups: parsed ?? undefined,
+    isStreamLecture:
+      isStreamLecture === null || isStreamLecture === undefined ? undefined : Boolean(isStreamLecture)
   };
 }
 
