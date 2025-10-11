@@ -40,47 +40,59 @@ const AuthNavigator = () => (
 const TabsNavigator = () => {
   const user = useAuthStore((state: AuthState) => state.user);
   const role = user?.role;
-  const canAccessTeacherFlows = isTeacher(role) || isAdmin(role) || isDean(role);
-  const canAccessAdminSchedule = isAdmin(role) || isDean(role);
-  const canManageChangeRequests = isTeacher(role) || canAccessAdminSchedule;
-  const canManageDirectory = isAdmin(role);
+  const isStudentRole = role === "student";
+  const isTeacherRole = isTeacher(role);
+  const isDeanRole = isDean(role);
+  const isAdminRole = isAdmin(role);
+
+  const showStudentSchedule = isStudentRole || isAdminRole;
+  const showTeacherSchedule = isTeacherRole || isAdminRole;
+  const showAdminEditor = isAdminRole || isDeanRole;
+  const showChangeRequests = isTeacherRole || isAdminRole || isDeanRole;
+  const showDirectory = isAdminRole;
 
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: "#2563eb",
-        tabBarStyle: { backgroundColor: "#fff" },
-        tabBarLabelStyle: { fontWeight: "600" }
+        tabBarInactiveTintColor: "#9ca3af",
+        tabBarStyle: { backgroundColor: "#fff", borderTopColor: "#e5e7eb" },
+        tabBarLabelStyle: { fontWeight: "600", fontSize: 12, marginBottom: 4 },
+        tabBarItemStyle: { paddingVertical: 6 },
+        tabBarIcon: () => null,
+        tabBarHideOnKeyboard: true
       }}
     >
-      <Tab.Screen
-        name="StudentSchedule"
-        component={StudentScheduleScreen}
-        options={{ title: "Мій розклад" }}
-      />
-      {canAccessTeacherFlows && (
+      {showStudentSchedule && (
+        <Tab.Screen
+          name="StudentSchedule"
+          component={StudentScheduleScreen}
+          options={{ title: isStudentRole ? "Мій розклад" : "Студенти" }}
+        />
+      )}
+      {showTeacherSchedule && (
         <Tab.Screen
           name="TeacherSchedule"
           component={TeacherScheduleScreen}
-          options={{ title: "Викладач" }}
+          options={{ title: "Мій розклад" }}
         />
       )}
-      {canAccessAdminSchedule && (
+      {showAdminEditor && (
         <Tab.Screen
           name="AdminSchedule"
           component={AdminScheduleScreen}
-          options={{ title: "Адмін" }}
+          options={{ title: "Редактор" }}
         />
       )}
-      {canManageChangeRequests && (
+      {showChangeRequests && (
         <Tab.Screen
           name="ChangeRequests"
           component={ChangeRequestsScreen}
           options={{ title: "Запити" }}
         />
       )}
-      {canManageDirectory && (
+      {showDirectory && (
         <Tab.Screen
           name="Directory"
           component={DirectoryScreen}
