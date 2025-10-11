@@ -220,7 +220,7 @@ const ScheduleEditorPage = () => {
     <div className="editor-page">
       <header className="editor-header">
         <div className="editor-header__brand">
-          <AppLogo size={56} />
+          <AppLogo size={56} withTitle={false} />
           <div className="editor-header__meta">
             <h1>Редактор розкладу</h1>
             {user && <p>Вітаємо, {user.username} ({user.role})</p>}
