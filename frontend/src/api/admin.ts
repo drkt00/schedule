@@ -14,6 +14,7 @@ export interface AdminOverview {
   subjects: Array<AdminSubject>;
   groups: Array<AdminGroup>;
   subgroups: Array<AdminSubgroup>;
+  deans: Array<User>;
   teachers: Array<User>;
   students: Array<User>;
 }

@@ -42,13 +42,19 @@ router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const db = await getDb();
 
-    const [subjects, groups, subgroups, teachers, students] = await Promise.all([
+    const [subjects, groups, subgroups, deans, teachers, students] = await Promise.all([
       db.all(
         `SELECT id, name, defaultLessonType FROM subjects ORDER BY name COLLATE NOCASE ASC`
       ),
       db.all(`SELECT id, code, displayName FROM academic_groups ORDER BY displayName ASC`),
       db.all(
         `SELECT id, groupId, name, position FROM group_subgroups ORDER BY groupId ASC, position ASC`
+      ),
+      db.all(
+        `SELECT id, username, role, groupId, fullName
+           FROM users
+          WHERE role = 'dean'
+          ORDER BY COALESCE(NULLIF(TRIM(fullName), ''), username) COLLATE NOCASE ASC`
       ),
       db.all(
         `SELECT id, username, role, groupId, fullName
@@ -64,7 +70,7 @@ router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
       )
     ]);
 
-    return res.json({ subjects, groups, subgroups, teachers, students });
+  return res.json({ subjects, groups, subgroups, deans, teachers, students });
   } catch (error) {
     console.error("Admin overview error", error);
     return res.status(500).json({ message: "Internal server error" });

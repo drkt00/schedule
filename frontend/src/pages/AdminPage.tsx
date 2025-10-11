@@ -44,6 +44,7 @@ const TABS = [
   { key: "subjects", label: "Предмети" },
   { key: "groups", label: "Групи" },
   { key: "subgroups", label: "Підгрупи" },
+  { key: "deans", label: "Деканат" },
   { key: "teachers", label: "Викладачі" },
   { key: "students", label: "Студенти" },
   { key: "changeRequests", label: "Запити викладачів" },
@@ -102,6 +103,7 @@ const SEARCH_PLACEHOLDERS: Record<TabKey, string> = {
   subjects: "Пошук за назвою предмета",
   groups: "Пошук групи або коду",
   subgroups: "Пошук підгруп чи групи",
+  deans: "Пошук співробітника деканату",
   teachers: "Пошук викладача чи ролі",
   students: "Пошук студента, ролі чи групи",
   changeRequests: "Пошук у запитах на зміни",
@@ -170,6 +172,7 @@ const AdminPage = () => {
   const [subgroupForm, setSubgroupForm] = useState<SubgroupFormState>({ ...DEFAULT_SUBGROUP_FORM });
   const [newSubgroupForms, setNewSubgroupForms] = useState<Record<string, SubgroupFormState>>({});
 
+  const [editingDeanId, setEditingDeanId] = useState<number | null>(null);
   const [editingTeacherId, setEditingTeacherId] = useState<number | null>(null);
   const [editingStudentId, setEditingStudentId] = useState<number | null>(null);
   const [userForm, setUserForm] = useState<UserFormState>({ ...DEFAULT_USER_FORM });
@@ -178,6 +181,7 @@ const AdminPage = () => {
     subjects: "",
     groups: "",
     subgroups: "",
+    deans: "",
     teachers: "",
     students: "",
     changeRequests: "",
@@ -655,13 +659,19 @@ const AdminPage = () => {
     }
   };
 
-  const startUserEdit = (user: User, forRole: "teacher" | "student") => {
+  const startUserEdit = (user: User, forRole: "teacher" | "student" | "dean") => {
     if (forRole === "teacher") {
       setEditingTeacherId(user.id);
       setEditingStudentId(null);
-    } else {
+      setEditingDeanId(null);
+    } else if (forRole === "student") {
       setEditingStudentId(user.id);
       setEditingTeacherId(null);
+      setEditingDeanId(null);
+    } else {
+      setEditingDeanId(user.id);
+      setEditingTeacherId(null);
+      setEditingStudentId(null);
     }
     setUserForm({
       username: user.username,
@@ -674,6 +684,7 @@ const AdminPage = () => {
   const cancelUserEdit = () => {
     setEditingTeacherId(null);
     setEditingStudentId(null);
+    setEditingDeanId(null);
     setUserForm({ ...DEFAULT_USER_FORM });
   };
 
@@ -1172,7 +1183,11 @@ const AdminPage = () => {
     );
   };
 
-  const renderUsersTab = (items: User[], tabRole: "teacher" | "student", searchTerm: string) => {
+  const renderUsersTab = (
+    items: User[],
+    tabRole: "teacher" | "student" | "dean",
+    searchTerm: string
+  ) => {
     const normalized = searchTerm.trim().toLowerCase();
     const filteredItems = normalized
       ? items.filter((item) =>
@@ -1182,9 +1197,12 @@ const AdminPage = () => {
         )
       : items;
 
+    const heading =
+      tabRole === "teacher" ? "Викладачі" : tabRole === "student" ? "Студенти" : "Деканат";
+
     return (
       <div className="admin-card">
-        <h3>{tabRole === "teacher" ? "Викладачі" : "Студенти"}</h3>
+        <h3>{heading}</h3>
         <div className="admin-table admin-table--users">
           <div className="admin-table__header">
             <span>Логін</span>
@@ -1195,7 +1213,11 @@ const AdminPage = () => {
           </div>
           {filteredItems.map((item) => {
             const isEditing =
-              tabRole === "teacher" ? editingTeacherId === item.id : editingStudentId === item.id;
+              tabRole === "teacher"
+                ? editingTeacherId === item.id
+                : tabRole === "student"
+                ? editingStudentId === item.id
+                : editingDeanId === item.id;
             return (
               <div key={item.id} className="admin-table__row">
                 <div>
@@ -1578,6 +1600,8 @@ const AdminPage = () => {
         return renderGroupsTab(currentSearch);
       case "subgroups":
         return renderSubgroupsTab(currentSearch);
+      case "deans":
+        return overview ? renderUsersTab(overview.deans, "dean", currentSearch) : null;
       case "teachers":
         return overview ? renderUsersTab(overview.teachers, "teacher", currentSearch) : null;
       case "students":
