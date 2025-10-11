@@ -19,4 +19,4 @@ npm install --no-audit --no-fund
 log "Building backend"
 npm run build
 
-log "Build complete. You can now restart the schedule service."
+log "Build complete. You can now restart the «Мій розклад» service."

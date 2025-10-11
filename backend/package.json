@@ -1,5 +1,5 @@
 {
-  "name": "schedule-backend",
+  "name": "miy-rozklad-backend",
   "version": "1.0.0",
   "type": "module",
   "main": "dist/index.js",

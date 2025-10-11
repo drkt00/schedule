@@ -24,6 +24,7 @@ import ScheduleForm from "../components/ScheduleForm";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
 import { fetchGroups } from "../api/meta";
+import AppLogo from "../components/AppLogo";
 
 const ScheduleEditorPage = () => {
   const { user, clearAuth } = useAuthStore();
@@ -218,9 +219,12 @@ const ScheduleEditorPage = () => {
   return (
     <div className="editor-page">
       <header className="editor-header">
-        <div>
-          <h1>Редактор розкладу</h1>
-          {user && <p>Вітаємо, {user.username} ({user.role})</p>}
+        <div className="editor-header__brand">
+          <AppLogo size={56} />
+          <div className="editor-header__meta">
+            <h1>Редактор розкладу</h1>
+            {user && <p>Вітаємо, {user.username} ({user.role})</p>}
+          </div>
         </div>
         <div className="editor-header__actions">
           {hasAdminAccess && (

@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Schedule",
-    "slug": "schedule-mobile",
+  "name": "Мій розклад",
+  "slug": "miy-rozklad",
     "version": "1.0.0",
     "orientation": "portrait",
     "jsEngine": "hermes",
-    "scheme": "schedule",
+  "scheme": "miy-rozklad",
     "userInterfaceStyle": "light",
     "updates": {
       "fallbackToCacheTimeout": 0

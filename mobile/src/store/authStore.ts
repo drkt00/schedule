@@ -44,7 +44,7 @@ const createAuthState = (set: Setter): AuthState => ({
 
 export const useAuthStore = create<AuthState>()(
   persist(createAuthState, {
-    name: "schedule-auth",
+    name: "miy-rozklad-auth",
     storage: createJSONStorage(() => AsyncStorage)
   })
 );

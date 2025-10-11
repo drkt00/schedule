@@ -46,7 +46,7 @@ const LoginScreen = ({ navigation }: LoginScreenProps) => {
       behavior={Platform.select({ ios: "padding", android: undefined })}
     >
       <View style={styles.card}>
-        <Text style={styles.title}>Schedule</Text>
+  <Text style={styles.title}>Мій розклад</Text>
         <Text style={styles.subtitle}>Увійдіть, щоб переглядати та керувати розкладом</Text>
 
         <TextInput

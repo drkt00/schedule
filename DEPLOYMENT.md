@@ -1,6 +1,6 @@
 # Deployment Guide
 
-This document explains how to deploy the schedule application to a Linux VPS and keep it running automatically after updates.
+This document explains how to deploy the «Мій розклад» application to a Linux VPS and keep it running automatically after updates.
 
 ## 0. Quick start (tl;dr)
 
@@ -119,7 +119,7 @@ Create `/etc/systemd/system/schedule.service`:
 
 ```ini
 [Unit]
-Description=Schedule App
+Description=Мій розклад
 After=network.target
 
 [Service]
