@@ -20,6 +20,14 @@ interface SubgroupPayload {
   position: number;
 }
 
+interface CreateUserPayload {
+  username: string;
+  password?: string;
+  role: Role;
+  groupId?: string | null;
+  fullName?: string | null;
+}
+
 interface UserUpdatePayload {
   username?: string;
   groupId?: string | null;
@@ -51,19 +59,19 @@ router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
         `SELECT id, groupId, name, position FROM group_subgroups ORDER BY groupId ASC, position ASC`
       ),
       db.all(
-        `SELECT id, username, role, groupId, fullName
+        `SELECT id, username, role, groupId, fullName, mustChangePassword
            FROM users
           WHERE role = 'dean'
           ORDER BY COALESCE(NULLIF(TRIM(fullName), ''), username) COLLATE NOCASE ASC`
       ),
       db.all(
-        `SELECT id, username, role, groupId, fullName
+        `SELECT id, username, role, groupId, fullName, mustChangePassword
            FROM users
           WHERE role = 'teacher'
           ORDER BY COALESCE(NULLIF(TRIM(fullName), ''), username) COLLATE NOCASE ASC`
       ),
       db.all(
-        `SELECT id, username, role, groupId, fullName
+        `SELECT id, username, role, groupId, fullName, mustChangePassword
            FROM users
           WHERE role = 'student'
           ORDER BY COALESCE(NULLIF(TRIM(fullName), ''), username) COLLATE NOCASE ASC`
@@ -428,6 +436,126 @@ router.delete(
   }
 );
 
+router.post(
+  "/users",
+  async (req: AuthenticatedRequest<CreateUserPayload>, res: Response) => {
+    const { username, password, role, groupId, fullName } = req.body ?? {};
+
+    if (!username || typeof username !== "string" || username.trim().length === 0) {
+      return res.status(400).json({ message: "Username is required" });
+    }
+
+    if (!VALID_ROLES.includes(role)) {
+      return res.status(400).json({ message: "Invalid role" });
+    }
+
+    const trimmedUsername = username.trim();
+
+    let normalizedGroupId: string | null = null;
+    if (groupId !== undefined) {
+      if (groupId === null) {
+        normalizedGroupId = null;
+      } else if (typeof groupId === "string" && groupId.trim().length > 0) {
+        normalizedGroupId = groupId.trim();
+      } else {
+        return res.status(400).json({ message: "Invalid groupId value" });
+      }
+    }
+
+    if (role === "student") {
+      if (!normalizedGroupId) {
+        return res.status(400).json({ message: "Group is required for students" });
+      }
+    } else {
+      normalizedGroupId = null;
+    }
+
+    let normalizedFullName: string | null = null;
+    if (fullName !== undefined) {
+      if (fullName === null) {
+        normalizedFullName = null;
+      } else if (typeof fullName === "string") {
+        const trimmed = fullName.trim();
+        if (trimmed.length > 0 && trimmed.length < 3) {
+          return res.status(400).json({ message: "Full name must be at least 3 characters" });
+        }
+        if (trimmed.length > 200) {
+          return res.status(400).json({ message: "Full name is too long" });
+        }
+        normalizedFullName = trimmed.length > 0 ? trimmed : null;
+      } else {
+        return res.status(400).json({ message: "Invalid fullName value" });
+      }
+    }
+
+    let passwordToUse = "password123";
+    let mustChangePassword = true;
+    if (typeof password === "string") {
+      const trimmed = password.trim();
+      if (trimmed.length === 0) {
+        return res.status(400).json({ message: "Password cannot be empty" });
+      }
+      if (trimmed.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+      }
+      passwordToUse = trimmed;
+      mustChangePassword = false;
+    }
+
+    try {
+      const db = await getDb();
+
+      if (normalizedGroupId) {
+        const existingGroup = await db.get(
+          `SELECT code FROM academic_groups WHERE code = ?`,
+          normalizedGroupId
+        );
+        if (!existingGroup) {
+          return res.status(400).json({ message: "Group not found" });
+        }
+      }
+
+      const hashed = await bcrypt.hash(passwordToUse, 10);
+      const result = await db.run(
+        `INSERT INTO users (username, password, role, groupId, fullName, mustChangePassword) VALUES (?, ?, ?, ?, ?, ?)`,
+        trimmedUsername,
+        hashed,
+        role,
+        normalizedGroupId,
+        normalizedFullName,
+        mustChangePassword ? 1 : 0
+      );
+
+      const userId = result.lastID;
+      const user = await db.get(
+        `SELECT id, username, role, groupId, fullName, mustChangePassword FROM users WHERE id = ?`,
+        userId
+      );
+
+      if (!user) {
+        return res.status(500).json({ message: "Failed to load created user" });
+      }
+
+      await recordAuditLog(db, req.user, "create", "user", userId, {
+        username: trimmedUsername,
+        role,
+        groupId: normalizedGroupId,
+        fullName: normalizedFullName,
+        password: "***",
+        mustChangePassword
+      });
+
+      return res.status(201).json({ user, tempPassword: passwordToUse, mustChangePassword });
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+        return res.status(409).json({ message: "Username already exists" });
+      }
+      console.error("User create error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
 router.put(
   "/users/:id",
   async (req: AuthenticatedRequest<UserUpdatePayload, { id: string }>, res: Response) => {
@@ -513,7 +641,7 @@ router.put(
       }
 
       const user = await db.get(
-        `SELECT id, username, role, groupId, fullName FROM users WHERE id = ?`,
+        `SELECT id, username, role, groupId, fullName, mustChangePassword FROM users WHERE id = ?`,
         id
       );
 
@@ -570,7 +698,11 @@ router.post(
     try {
       const db = await getDb();
       const hashed = await bcrypt.hash(password, 10);
-      const result = await db.run(`UPDATE users SET password = ? WHERE id = ?`, hashed, id);
+      const result = await db.run(
+        `UPDATE users SET password = ?, mustChangePassword = 1 WHERE id = ?`,
+        hashed,
+        id
+      );
 
       if (result.changes === 0) {
         return res.status(404).json({ message: "User not found" });
@@ -578,7 +710,7 @@ router.post(
 
       await recordAuditLog(db, req.user, "reset_password", "user", id);
 
-      return res.json({ id, password });
+  return res.json({ id, password, mustChangePassword: true });
     } catch (error) {
       console.error("Reset password error", error);
       return res.status(500).json({ message: "Internal server error" });

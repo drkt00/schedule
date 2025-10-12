@@ -42,6 +42,10 @@ const AuthPage = () => {
 
   useEffect(() => {
     if (user && token) {
+      if (user.mustChangePassword) {
+        navigate("/change-password", { replace: true });
+        return;
+      }
       const destination = resolveRedirectPath(user.role);
       if (destination) {
         navigate(destination, { replace: true });
@@ -62,12 +66,17 @@ const AuthPage = () => {
           password: formState.password
         });
         setAuth(user, token);
-        const destination = resolveRedirectPath(user.role);
-        if (destination) {
-          setStatus("Вхід успішний. Перенаправляю...");
-          navigate(destination, { replace: true });
+        if (user.mustChangePassword) {
+          setStatus("Потрібно встановити новий пароль. Перенаправляємо...");
+          navigate("/change-password", { replace: true });
         } else {
-          setStatus("Вхід успішний. Зверніться до адміністратора для доступу до сторінки.");
+          const destination = resolveRedirectPath(user.role);
+          if (destination) {
+            setStatus("Вхід успішний. Перенаправляю...");
+            navigate(destination, { replace: true });
+          } else {
+            setStatus("Вхід успішний. Зверніться до адміністратора для доступу до сторінки.");
+          }
         }
       } else {
         await registerUser({

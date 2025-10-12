@@ -7,7 +7,8 @@ import type {
   AuditLogEntry,
   LessonType,
   Subject,
-  User
+  User,
+  Role
 } from "../types";
 
 export interface AdminOverview {
@@ -17,6 +18,19 @@ export interface AdminOverview {
   deans: Array<User>;
   teachers: Array<User>;
   students: Array<User>;
+}
+
+export interface CreateUserPayload {
+  username: string;
+  password?: string;
+  role: Role;
+  groupId?: string | null;
+  fullName?: string | null;
+}
+
+export interface CreateUserResult {
+  user: User;
+  tempPassword: string;
 }
 
 export const fetchAdminOverview = async (): Promise<AdminOverview> => {
@@ -87,6 +101,11 @@ export const updateSubgroup = async (
 
 export const deleteSubgroup = async (id: number): Promise<void> => {
   await api.delete(`/admin/subgroups/${id}`);
+};
+
+export const createUser = async (payload: CreateUserPayload): Promise<CreateUserResult> => {
+  const { data } = await api.post<CreateUserResult>('/admin/users', payload);
+  return data;
 };
 
 export const updateUser = async (

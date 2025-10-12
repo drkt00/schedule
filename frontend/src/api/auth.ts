@@ -7,6 +7,11 @@ import type {
   User
 } from "../types";
 
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+}
+
 export const registerUser = async (payload: RegisterRequest) => {
   const { data } = await api.post<User>("/auth/register", payload);
   return data;
@@ -14,6 +19,11 @@ export const registerUser = async (payload: RegisterRequest) => {
 
 export const loginUser = async (payload: LoginRequest) => {
   const { data } = await api.post<AuthResponse>("/auth/login", payload);
+  return data;
+};
+
+export const changePassword = async (payload: ChangePasswordPayload) => {
+  const { data } = await api.post<AuthResponse>("/auth/change-password", payload);
   return data;
 };
 

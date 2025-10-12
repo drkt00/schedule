@@ -6,6 +6,7 @@ import AdminPage from "./pages/AdminPage";
 import TeacherSchedulePage from "./pages/TeacherSchedulePage";
 import DeanPage from "./pages/DeanPage";
 import StudentSchedulePage from "./pages/StudentSchedulePage";
+import ChangePasswordPage from "./pages/ChangePasswordPage";
 
 const App = () => {
   return (
@@ -49,6 +50,14 @@ const App = () => {
           element={
             <ProtectedRoute requiredRoles={["admin"]}>
               <AdminPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/change-password"
+          element={
+            <ProtectedRoute requiredRoles={["admin", "dean", "teacher", "student"]}>
+              <ChangePasswordPage />
             </ProtectedRoute>
           }
         />

@@ -21,6 +21,10 @@ const ProtectedRoute = ({ children, requiredRoles = [] }: ProtectedRouteProps) =
     return <Navigate to="/" replace />;
   }
 
+  if (user.mustChangePassword && location.pathname !== "/change-password") {
+    return <Navigate to="/change-password" state={{ from: location }} replace />;
+  }
+
   return (
     <>
       <FullNamePrompt />

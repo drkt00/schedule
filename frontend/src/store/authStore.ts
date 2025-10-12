@@ -2,6 +2,11 @@ import { create, type StateCreator } from "zustand";
 import { persist } from "zustand/middleware";
 import { Role, User } from "../types";
 
+const normalizeUser = (user: User): User => ({
+  ...user,
+  mustChangePassword: Boolean(user.mustChangePassword)
+});
+
 interface AuthState {
   user: User | null;
   token: string | null;
@@ -23,13 +28,13 @@ const authStoreCreator: StateCreator<AuthState, AuthPersist> = (
   shouldPromptFullName: false,
   setAuth: (user, token) =>
     set({
-      user,
+      user: normalizeUser(user),
       token,
       shouldPromptFullName: user.role === "teacher" && !user.fullName
     }),
   setUser: (user) =>
     set((state) => ({
-      user,
+      user: normalizeUser(user),
       token: state.token,
       // if user now has fullName, clear prompt; otherwise detect role change to teacher
       shouldPromptFullName: user.fullName
@@ -37,14 +42,19 @@ const authStoreCreator: StateCreator<AuthState, AuthPersist> = (
         : // if previous was non-teacher and now teacher -> prompt
         state.user && state.user.role !== "teacher" && user.role === "teacher"
         ? true
-        : state.shouldPromptFullName
+    : state.shouldPromptFullName
     })),
   clearAuth: () => set({ user: null, token: null, shouldPromptFullName: false })
 });
 
 export const useAuthStore = create<AuthState>()(
   persist(authStoreCreator, {
-    name: "auth-storage"
+    name: "auth-storage",
+    onRehydrateStorage: () => (state) => {
+      if (state?.user) {
+        state.user = normalizeUser(state.user);
+      }
+    }
   })
 );
 

@@ -20,6 +20,11 @@ interface LoginBody {
   password: string;
 }
 
+interface ChangePasswordBody {
+  currentPassword: string;
+  newPassword: string;
+}
+
 interface ProfileUpdateBody {
   fullName?: string | null;
   groupId?: string | null;
@@ -52,7 +57,7 @@ router.post("/register", async (req: Request<unknown, unknown, RegisterBody>, re
 
     const hashedPassword = await bcrypt.hash(password, 10);
     const result = await db.run(
-      "INSERT INTO users (username, password, role, groupId, fullName) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO users (username, password, role, groupId, fullName, mustChangePassword) VALUES (?, ?, ?, ?, ?, 0)",
       username,
       hashedPassword,
       assignedRole,
@@ -83,7 +88,7 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
   try {
     const db = await getDb();
     const user = await db.get(
-      "SELECT id, username, password, role, groupId, fullName FROM users WHERE username = ?",
+      "SELECT id, username, password, role, groupId, fullName, mustChangePassword FROM users WHERE username = ?",
       username
     );
 
@@ -101,7 +106,8 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
       username: user.username,
       role: user.role,
       groupId: user.groupId,
-      fullName: user.fullName ?? null
+      fullName: user.fullName ?? null,
+      mustChangePassword: Boolean(user.mustChangePassword)
     };
 
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
@@ -112,6 +118,69 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
     return res.status(500).json({ message: "Internal server error" });
   }
 });
+
+router.post(
+  "/change-password",
+  authenticateToken,
+  async (req: AuthenticatedRequest<ChangePasswordBody>, res: Response) => {
+    if (!req.user) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    const currentPassword = req.body?.currentPassword ?? "";
+    const newPassword = req.body?.newPassword ?? "";
+
+    if (typeof currentPassword !== "string" || currentPassword.trim().length === 0) {
+      return res.status(400).json({ message: "Поточний пароль є обов'язковим" });
+    }
+
+    if (typeof newPassword !== "string" || newPassword.trim().length < 6) {
+      return res.status(400).json({ message: "Новий пароль має містити щонайменше 6 символів" });
+    }
+
+    try {
+      const db = await getDb();
+      const existing = await db.get(
+        `SELECT id, username, password, role, groupId, fullName, mustChangePassword FROM users WHERE id = ?`,
+        req.user.id
+      );
+
+      if (!existing) {
+        return res.status(404).json({ message: "Користувача не знайдено" });
+      }
+
+      const matches = await bcrypt.compare(currentPassword, existing.password);
+      if (!matches) {
+        return res.status(400).json({ message: "Невірний поточний пароль" });
+      }
+
+      const hashed = await bcrypt.hash(newPassword.trim(), 10);
+      await db.run(
+        `UPDATE users SET password = ?, mustChangePassword = 0 WHERE id = ?`,
+        hashed,
+        existing.id
+      );
+
+      const payload: AuthenticatedUser = {
+        id: existing.id,
+        username: existing.username,
+        role: existing.role,
+        groupId: existing.groupId,
+        fullName: existing.fullName ?? null,
+        mustChangePassword: false
+      };
+
+      const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+
+      await recordAuditLog(db, req.user, "change_password", "user", existing.id);
+
+      return res.json({ token, user: payload });
+    } catch (error) {
+      console.error("Change password error", error);
+      return res.status(500).json({ message: "Внутрішня помилка сервера" });
+    }
+  }
+);
 
 router.patch(
   "/profile",
@@ -193,8 +262,8 @@ router.patch(
         return res.status(404).json({ message: "Користувача не знайдено" });
       }
 
-      const refreshed = await db.get<AuthenticatedUser>(
-        `SELECT id, username, role, groupId, fullName FROM users WHERE id = ?`,
+      const refreshed = await db.get(
+        `SELECT id, username, role, groupId, fullName, mustChangePassword FROM users WHERE id = ?`,
         req.user.id
       );
 
@@ -202,11 +271,20 @@ router.patch(
         return res.status(404).json({ message: "Користувача не знайдено" });
       }
 
+      const responsePayload: AuthenticatedUser = {
+        id: refreshed.id,
+        username: refreshed.username,
+        role: refreshed.role,
+        groupId: refreshed.groupId,
+        fullName: refreshed.fullName ?? null,
+        mustChangePassword: Boolean(refreshed.mustChangePassword)
+      };
+
       await recordAuditLog(db, req.user, "update", "profile", req.user.id, {
         updated: changed
       });
 
-      return res.json(refreshed);
+      return res.json(responsePayload);
     } catch (error) {
       console.error("Profile update error", error);
       return res.status(500).json({ message: "Внутрішня помилка сервера" });

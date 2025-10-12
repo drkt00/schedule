@@ -1,7 +1,7 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fetchAdminOverview, fetchAuditLogs, createSubject, updateSubject, deleteSubject, createGroup, updateGroup, deleteGroup, createSubgroup, updateSubgroup, deleteSubgroup, updateUser, deleteUser, resetUserPassword } from "../api/admin";
+import { fetchAdminOverview, fetchAuditLogs, createSubject, updateSubject, deleteSubject, createGroup, updateGroup, deleteGroup, createSubgroup, updateSubgroup, deleteSubgroup, createUser, updateUser, deleteUser, resetUserPassword } from "../api/admin";
 import { approveScheduleChangeRequest, fetchChangeRequests, rejectScheduleChangeRequest } from "../api/schedule";
 import { LESSON_TYPES, LESSON_TYPE_LABEL, WEEK_VARIANT_LABEL, ROLE_LABEL } from "../types";
 import { useAuthStore, isAdmin } from "../store/authStore";
@@ -32,6 +32,12 @@ const DEFAULT_USER_FORM = {
     fullName: "",
     groupId: null,
     role: "student"
+};
+const DEFAULT_CREATE_USER_FORM = {
+    username: "",
+    password: "",
+    fullName: "",
+    groupId: ""
 };
 const ROLE_OPTIONS = ["admin", "dean", "teacher", "student"];
 const SEARCH_PLACEHOLDERS = {
@@ -96,6 +102,11 @@ const AdminPage = () => {
     const [editingTeacherId, setEditingTeacherId] = useState(null);
     const [editingStudentId, setEditingStudentId] = useState(null);
     const [userForm, setUserForm] = useState({ ...DEFAULT_USER_FORM });
+    const [createUserForms, setCreateUserForms] = useState({
+        teacher: { ...DEFAULT_CREATE_USER_FORM },
+        student: { ...DEFAULT_CREATE_USER_FORM },
+        dean: { ...DEFAULT_CREATE_USER_FORM }
+    });
     const [searchQueries, setSearchQueries] = useState({
         subjects: "",
         groups: "",
@@ -564,6 +575,56 @@ const AdminPage = () => {
             setMutationBusy(false);
         }
     };
+    const handleCreateUser = async (targetRole) => {
+        const form = createUserForms[targetRole];
+        setStatus(null);
+        const trimmedUsername = form.username.trim();
+        const trimmedPassword = form.password.trim();
+        const trimmedFullName = form.fullName.trim();
+        const trimmedGroup = form.groupId.trim();
+        if (!trimmedUsername) {
+            setError("Логін є обов'язковим");
+            return;
+        }
+        if (trimmedPassword && trimmedPassword.length < 6) {
+            setError("Пароль має містити щонайменше 6 символів або залиште поле порожнім");
+            return;
+        }
+        if (targetRole === "student" && trimmedGroup.length === 0) {
+            setError("Для студента потрібно вказати групу");
+            return;
+        }
+        setMutationBusy(true);
+        setError(null);
+        try {
+            const payload = {
+                username: trimmedUsername,
+                role: targetRole,
+                fullName: trimmedFullName.length > 0 ? trimmedFullName : undefined,
+                groupId: targetRole === "student"
+                    ? trimmedGroup
+                    : null
+            };
+            if (trimmedPassword.length > 0) {
+                payload.password = trimmedPassword;
+            }
+            const { tempPassword } = await createUser(payload);
+            const shownPassword = trimmedPassword.length > 0 ? trimmedPassword : tempPassword;
+            setStatus(`Створено користувача ${trimmedUsername}. Пароль: ${shownPassword}`);
+            setCreateUserForms((prev) => ({
+                ...prev,
+                [targetRole]: { ...DEFAULT_CREATE_USER_FORM }
+            }));
+            await refreshAdminData();
+        }
+        catch (err) {
+            const message = err instanceof Error ? err.message : "Не вдалося створити користувача";
+            setError(message);
+        }
+        finally {
+            setMutationBusy(false);
+        }
+    };
     const startUserEdit = (user, forRole) => {
         if (forRole === "teacher") {
             setEditingTeacherId(user.id);
@@ -738,24 +799,42 @@ const AdminPage = () => {
             ? items.filter((item) => [item.username, item.fullName ?? "", ROLE_LABEL[item.role], item.groupId ?? ""].some((value) => value.toLowerCase().includes(normalized)))
             : items;
         const heading = tabRole === "teacher" ? "Викладачі" : tabRole === "student" ? "Студенти" : "Деканат";
-        return (_jsxs("div", { className: "admin-card", children: [_jsx("h3", { children: heading }), _jsxs("div", { className: "admin-table admin-table--users", children: [_jsxs("div", { className: "admin-table__header", children: [_jsx("span", { children: "\u041B\u043E\u0433\u0456\u043D" }), _jsx("span", { children: "\u041F\u0406\u0411" }), _jsx("span", { children: "\u0420\u043E\u043B\u044C" }), _jsx("span", { children: "\u0413\u0440\u0443\u043F\u0430" }), _jsx("span", { className: "admin-table__actions", "aria-hidden": true })] }), filteredItems.map((item) => {
-                            const isEditing = tabRole === "teacher"
-                                ? editingTeacherId === item.id
-                                : tabRole === "student"
-                                    ? editingStudentId === item.id
-                                    : editingDeanId === item.id;
-                            return (_jsxs("div", { className: "admin-table__row", children: [_jsx("div", { children: isEditing ? (_jsx("input", { type: "text", value: userForm.username, onChange: (event) => setUserForm((prev) => ({ ...prev, username: event.target.value })), disabled: mutationBusy })) : (_jsx("strong", { children: item.username })) }), _jsx("div", { children: isEditing ? (_jsx("input", { type: "text", value: userForm.fullName, onChange: (event) => setUserForm((prev) => ({ ...prev, fullName: event.target.value })), disabled: mutationBusy, placeholder: "\u041F\u0406\u0411" })) : (item.fullName ?? "—") }), _jsx("div", { children: isEditing ? (_jsx("select", { value: userForm.role, onChange: (event) => {
-                                                const nextRole = event.target.value;
-                                                setUserForm((prev) => ({
-                                                    ...prev,
-                                                    role: nextRole,
-                                                    groupId: nextRole === "student" ? prev.groupId : null
-                                                }));
-                                            }, disabled: mutationBusy, children: ROLE_OPTIONS.map((option) => (_jsx("option", { value: option, children: ROLE_LABEL[option] }, option))) })) : (ROLE_LABEL[item.role]) }), _jsx("div", { children: isEditing ? (userForm.role === "student" ? (_jsx("input", { type: "text", value: userForm.groupId ?? "", onChange: (event) => setUserForm((prev) => ({
+        const createHeading = tabRole === "teacher"
+            ? "Додати викладача"
+            : tabRole === "student"
+                ? "Додати студента"
+                : "Додати співробітника деканату";
+        const createForm = createUserForms[tabRole];
+        return (_jsxs("div", { className: "admin-section", children: [_jsxs("div", { className: "admin-card", children: [_jsx("h3", { children: createHeading }), _jsxs("div", { className: "admin-form-grid", children: [_jsxs("label", { children: ["\u041B\u043E\u0433\u0456\u043D", _jsx("input", { type: "text", value: createForm.username, onChange: (event) => setCreateUserForms((prev) => ({
                                                 ...prev,
-                                                groupId: event.target.value ? event.target.value : null
-                                            })), disabled: mutationBusy })) : (_jsx("span", { className: "admin-muted", children: "\u041D\u0435 \u0432\u0438\u043C\u0430\u0433\u0430\u0454\u0442\u044C\u0441\u044F" }))) : item.role === "student" ? (item.groupId ?? "—") : ("—") }), _jsx("div", { className: "admin-table__actions", children: isEditing ? (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", onClick: () => handleUpdateUser(item.id), disabled: mutationBusy, children: "\u0417\u0431\u0435\u0440\u0435\u0433\u0442\u0438" }), _jsx("button", { type: "button", className: "secondary", onClick: cancelUserEdit, children: "\u0421\u043A\u0430\u0441\u0443\u0432\u0430\u0442\u0438" })] })) : (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", onClick: () => startUserEdit(item, tabRole), children: "\u0420\u0435\u0434\u0430\u0433\u0443\u0432\u0430\u0442\u0438" }), _jsx("button", { type: "button", onClick: () => handleResetPassword(item), disabled: mutationBusy, children: "\u0421\u043A\u0438\u043D\u0443\u0442\u0438 \u043F\u0430\u0440\u043E\u043B\u044C" }), _jsx("button", { type: "button", className: "danger", onClick: () => handleDeleteUser(item), disabled: mutationBusy, children: "\u0412\u0438\u0434\u0430\u043B\u0438\u0442\u0438" })] })) })] }, item.id));
-                        }), filteredItems.length === 0 && (_jsx("div", { className: "admin-empty", children: "\u041D\u0435\u043C\u0430\u0454 \u043A\u043E\u0440\u0438\u0441\u0442\u0443\u0432\u0430\u0447\u0456\u0432, \u0449\u043E \u0432\u0456\u0434\u043F\u043E\u0432\u0456\u0434\u0430\u044E\u0442\u044C \u0437\u0430\u043F\u0438\u0442\u0443" }))] })] }));
+                                                [tabRole]: { ...prev[tabRole], username: event.target.value }
+                                            })), disabled: mutationBusy })] }), _jsxs("label", { children: ["\u041F\u043E\u0432\u043D\u0435 \u0456\u043C'\u044F", _jsx("input", { type: "text", value: createForm.fullName, onChange: (event) => setCreateUserForms((prev) => ({
+                                                ...prev,
+                                                [tabRole]: { ...prev[tabRole], fullName: event.target.value }
+                                            })), disabled: mutationBusy, placeholder: "\u041D\u0435\u043E\u0431\u043E\u0432'\u044F\u0437\u043A\u043E\u0432\u043E" })] }), tabRole === "student" && (_jsxs("label", { children: ["\u0413\u0440\u0443\u043F\u0430", _jsx("input", { type: "text", value: createForm.groupId, onChange: (event) => setCreateUserForms((prev) => ({
+                                                ...prev,
+                                                [tabRole]: { ...prev[tabRole], groupId: event.target.value }
+                                            })), disabled: mutationBusy })] })), _jsxs("label", { children: ["\u041F\u0430\u0440\u043E\u043B\u044C", _jsx("input", { type: "password", value: createForm.password, onChange: (event) => setCreateUserForms((prev) => ({
+                                                ...prev,
+                                                [tabRole]: { ...prev[tabRole], password: event.target.value }
+                                            })), disabled: mutationBusy, placeholder: "\u042F\u043A\u0449\u043E \u043F\u043E\u0440\u043E\u0436\u043D\u044C\u043E \u2014 password123" })] }), _jsx("button", { type: "button", onClick: () => handleCreateUser(tabRole), disabled: mutationBusy, children: "\u0421\u0442\u0432\u043E\u0440\u0438\u0442\u0438" })] }), _jsx("p", { className: "admin-muted", children: "\u042F\u043A\u0449\u043E \u0437\u0430\u043B\u0438\u0448\u0438\u0442\u0438 \u043F\u043E\u043B\u0435 \u043F\u0430\u0440\u043E\u043B\u044F \u043F\u043E\u0440\u043E\u0436\u043D\u0456\u043C, \u0431\u0443\u0434\u0435 \u0432\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u043E \u043F\u0430\u0440\u043E\u043B\u044C \u0437\u0430 \u0437\u0430\u043C\u043E\u0432\u0447\u0443\u0432\u0430\u043D\u043D\u044F\u043C password123 (\u0437\u043D\u0430\u0447\u0435\u043D\u043D\u044F \u0432\u0456\u0434\u043E\u0431\u0440\u0430\u0437\u0438\u0442\u044C\u0441\u044F \u0443 \u043F\u043E\u0432\u0456\u0434\u043E\u043C\u043B\u0435\u043D\u043D\u0456 \u043F\u0456\u0441\u043B\u044F \u0441\u0442\u0432\u043E\u0440\u0435\u043D\u043D\u044F)." })] }), _jsxs("div", { className: "admin-card", children: [_jsx("h3", { children: heading }), _jsxs("div", { className: "admin-table admin-table--users", children: [_jsxs("div", { className: "admin-table__header", children: [_jsx("span", { children: "\u041B\u043E\u0433\u0456\u043D" }), _jsx("span", { children: "\u041F\u0406\u0411" }), _jsx("span", { children: "\u0420\u043E\u043B\u044C" }), _jsx("span", { children: "\u0413\u0440\u0443\u043F\u0430" }), _jsx("span", { className: "admin-table__actions", "aria-hidden": true })] }), filteredItems.map((item) => {
+                                    const isEditing = tabRole === "teacher"
+                                        ? editingTeacherId === item.id
+                                        : tabRole === "student"
+                                            ? editingStudentId === item.id
+                                            : editingDeanId === item.id;
+                                    return (_jsxs("div", { className: "admin-table__row", children: [_jsx("div", { children: isEditing ? (_jsx("input", { type: "text", value: userForm.username, onChange: (event) => setUserForm((prev) => ({ ...prev, username: event.target.value })), disabled: mutationBusy })) : (_jsx("strong", { children: item.username })) }), _jsx("div", { children: isEditing ? (_jsx("input", { type: "text", value: userForm.fullName, onChange: (event) => setUserForm((prev) => ({ ...prev, fullName: event.target.value })), disabled: mutationBusy, placeholder: "\u041F\u0406\u0411" })) : (item.fullName ?? "—") }), _jsx("div", { children: isEditing ? (_jsx("select", { value: userForm.role, onChange: (event) => {
+                                                        const nextRole = event.target.value;
+                                                        setUserForm((prev) => ({
+                                                            ...prev,
+                                                            role: nextRole,
+                                                            groupId: nextRole === "student" ? prev.groupId : null
+                                                        }));
+                                                    }, disabled: mutationBusy, children: ROLE_OPTIONS.map((option) => (_jsx("option", { value: option, children: ROLE_LABEL[option] }, option))) })) : (ROLE_LABEL[item.role]) }), _jsx("div", { children: isEditing ? (userForm.role === "student" ? (_jsx("input", { type: "text", value: userForm.groupId ?? "", onChange: (event) => setUserForm((prev) => ({
+                                                        ...prev,
+                                                        groupId: event.target.value ? event.target.value : null
+                                                    })), disabled: mutationBusy })) : (_jsx("span", { className: "admin-muted", children: "\u041D\u0435 \u0432\u0438\u043C\u0430\u0433\u0430\u0454\u0442\u044C\u0441\u044F" }))) : item.role === "student" ? (item.groupId ?? "—") : ("—") }), _jsx("div", { className: "admin-table__actions", children: isEditing ? (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", onClick: () => handleUpdateUser(item.id), disabled: mutationBusy, children: "\u0417\u0431\u0435\u0440\u0435\u0433\u0442\u0438" }), _jsx("button", { type: "button", className: "secondary", onClick: cancelUserEdit, children: "\u0421\u043A\u0430\u0441\u0443\u0432\u0430\u0442\u0438" })] })) : (_jsxs(_Fragment, { children: [_jsx("button", { type: "button", onClick: () => startUserEdit(item, tabRole), children: "\u0420\u0435\u0434\u0430\u0433\u0443\u0432\u0430\u0442\u0438" }), _jsx("button", { type: "button", onClick: () => handleResetPassword(item), disabled: mutationBusy, children: "\u0421\u043A\u0438\u043D\u0443\u0442\u0438 \u043F\u0430\u0440\u043E\u043B\u044C" }), _jsx("button", { type: "button", className: "danger", onClick: () => handleDeleteUser(item), disabled: mutationBusy, children: "\u0412\u0438\u0434\u0430\u043B\u0438\u0442\u0438" })] })) })] }, item.id));
+                                }), filteredItems.length === 0 && (_jsx("div", { className: "admin-empty", children: "\u041D\u0435\u043C\u0430\u0454 \u043A\u043E\u0440\u0438\u0441\u0442\u0443\u0432\u0430\u0447\u0456\u0432, \u0449\u043E \u0432\u0456\u0434\u043F\u043E\u0432\u0456\u0434\u0430\u044E\u0442\u044C \u0437\u0430\u043F\u0438\u0442\u0443" }))] })] })] }));
     };
     const renderChangeRequestsTab = (searchTerm) => {
         const normalized = searchTerm.trim().toLowerCase();

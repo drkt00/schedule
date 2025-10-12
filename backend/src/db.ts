@@ -18,11 +18,19 @@ export async function getDb() {
         password TEXT NOT NULL,
         role TEXT NOT NULL,
         groupId TEXT,
-        fullName TEXT
+        fullName TEXT,
+        mustChangePassword INTEGER NOT NULL DEFAULT 0
       );
     `);
     try {
       await db.exec(`ALTER TABLE users ADD COLUMN fullName TEXT`);
+    } catch (error) {
+      if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
+        throw error;
+      }
+    }
+    try {
+      await db.exec(`ALTER TABLE users ADD COLUMN mustChangePassword INTEGER NOT NULL DEFAULT 0`);
     } catch (error) {
       if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
         throw error;

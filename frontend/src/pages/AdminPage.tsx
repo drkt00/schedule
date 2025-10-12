@@ -13,10 +13,12 @@ import {
   createSubgroup,
   updateSubgroup,
   deleteSubgroup,
+  createUser,
   updateUser,
   deleteUser,
   resetUserPassword,
-  type AdminOverview
+  type AdminOverview,
+  type CreateUserPayload
 } from "../api/admin";
 import {
   approveScheduleChangeRequest,
@@ -75,6 +77,13 @@ type UserFormState = {
   role: Role;
 };
 
+type CreateUserFormState = {
+  username: string;
+  password: string;
+  fullName: string;
+  groupId: string;
+};
+
 const DEFAULT_SUBJECT_FORM: SubjectFormState = {
   name: "",
   defaultLessonType: LESSON_TYPES[0]
@@ -95,6 +104,13 @@ const DEFAULT_USER_FORM: UserFormState = {
   fullName: "",
   groupId: null,
   role: "student"
+};
+
+const DEFAULT_CREATE_USER_FORM: CreateUserFormState = {
+  username: "",
+  password: "",
+  fullName: "",
+  groupId: ""
 };
 
 const ROLE_OPTIONS: Role[] = ["admin", "dean", "teacher", "student"];
@@ -176,6 +192,11 @@ const AdminPage = () => {
   const [editingTeacherId, setEditingTeacherId] = useState<number | null>(null);
   const [editingStudentId, setEditingStudentId] = useState<number | null>(null);
   const [userForm, setUserForm] = useState<UserFormState>({ ...DEFAULT_USER_FORM });
+  const [createUserForms, setCreateUserForms] = useState<Record<"teacher" | "student" | "dean", CreateUserFormState>>({
+    teacher: { ...DEFAULT_CREATE_USER_FORM },
+    student: { ...DEFAULT_CREATE_USER_FORM },
+    dean: { ...DEFAULT_CREATE_USER_FORM }
+  });
 
   const [searchQueries, setSearchQueries] = useState<Record<TabKey, string>>({
     subjects: "",
@@ -653,6 +674,65 @@ const AdminPage = () => {
       await refreshAdminData();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Не вдалося видалити підгрупу";
+      setError(message);
+    } finally {
+      setMutationBusy(false);
+    }
+  };
+
+  const handleCreateUser = async (targetRole: "teacher" | "student" | "dean") => {
+    const form = createUserForms[targetRole];
+    setStatus(null);
+    const trimmedUsername = form.username.trim();
+    const trimmedPassword = form.password.trim();
+    const trimmedFullName = form.fullName.trim();
+    const trimmedGroup = form.groupId.trim();
+
+    if (!trimmedUsername) {
+      setError("Логін є обов'язковим");
+      return;
+    }
+
+    if (trimmedPassword && trimmedPassword.length < 6) {
+      setError("Пароль має містити щонайменше 6 символів або залиште поле порожнім");
+      return;
+    }
+
+    if (targetRole === "student" && trimmedGroup.length === 0) {
+      setError("Для студента потрібно вказати групу");
+      return;
+    }
+
+    setMutationBusy(true);
+    setError(null);
+    try {
+      const payload: CreateUserPayload = {
+        username: trimmedUsername,
+        role: targetRole,
+        fullName: trimmedFullName.length > 0 ? trimmedFullName : undefined,
+        groupId:
+          targetRole === "student"
+            ? trimmedGroup
+            : null
+      };
+
+      if (trimmedPassword.length > 0) {
+        payload.password = trimmedPassword;
+      }
+
+      const { tempPassword, user: createdUser } = await createUser(payload);
+      const shownPassword = trimmedPassword.length > 0 ? trimmedPassword : tempPassword;
+      const suffix = createdUser.mustChangePassword
+        ? " (після входу потрібно змінити пароль)"
+        : "";
+      setStatus(`Створено користувача ${trimmedUsername}. Пароль: ${shownPassword}${suffix}`);
+      setCreateUserForms((prev) => ({
+        ...prev,
+        [targetRole]: { ...DEFAULT_CREATE_USER_FORM }
+      }));
+      await refreshAdminData();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Не вдалося створити користувача";
       setError(message);
     } finally {
       setMutationBusy(false);
@@ -1199,11 +1279,92 @@ const AdminPage = () => {
 
     const heading =
       tabRole === "teacher" ? "Викладачі" : tabRole === "student" ? "Студенти" : "Деканат";
+    const createHeading =
+      tabRole === "teacher"
+        ? "Додати викладача"
+        : tabRole === "student"
+        ? "Додати студента"
+        : "Додати співробітника деканату";
+    const createForm = createUserForms[tabRole];
 
     return (
-      <div className="admin-card">
-        <h3>{heading}</h3>
-        <div className="admin-table admin-table--users">
+      <div className="admin-section">
+        <div className="admin-card">
+          <h3>{createHeading}</h3>
+          <div className="admin-form-grid">
+            <label>
+              Логін
+              <input
+                type="text"
+                value={createForm.username}
+                onChange={(event) =>
+                  setCreateUserForms((prev) => ({
+                    ...prev,
+                    [tabRole]: { ...prev[tabRole], username: event.target.value }
+                  }))
+                }
+                disabled={mutationBusy}
+              />
+            </label>
+            <label>
+              Повне ім'я
+              <input
+                type="text"
+                value={createForm.fullName}
+                onChange={(event) =>
+                  setCreateUserForms((prev) => ({
+                    ...prev,
+                    [tabRole]: { ...prev[tabRole], fullName: event.target.value }
+                  }))
+                }
+                disabled={mutationBusy}
+                placeholder="Необов'язково"
+              />
+            </label>
+            {tabRole === "student" && (
+              <label>
+                Група
+                <input
+                  type="text"
+                  value={createForm.groupId}
+                  onChange={(event) =>
+                    setCreateUserForms((prev) => ({
+                      ...prev,
+                      [tabRole]: { ...prev[tabRole], groupId: event.target.value }
+                    }))
+                  }
+                  disabled={mutationBusy}
+                />
+              </label>
+            )}
+            <label>
+              Пароль
+              <input
+                type="password"
+                value={createForm.password}
+                onChange={(event) =>
+                  setCreateUserForms((prev) => ({
+                    ...prev,
+                    [tabRole]: { ...prev[tabRole], password: event.target.value }
+                  }))
+                }
+                disabled={mutationBusy}
+                placeholder="Якщо порожньо — password123"
+              />
+            </label>
+            <button type="button" onClick={() => handleCreateUser(tabRole)} disabled={mutationBusy}>
+              Створити
+            </button>
+          </div>
+          <p className="admin-muted">
+            Якщо залишити поле пароля порожнім, буде встановлено пароль за замовчуванням password123
+            (значення відобразиться у повідомленні після створення).
+          </p>
+        </div>
+
+        <div className="admin-card">
+          <h3>{heading}</h3>
+          <div className="admin-table admin-table--users">
           <div className="admin-table__header">
             <span>Логін</span>
             <span>ПІБ</span>
@@ -1338,6 +1499,7 @@ const AdminPage = () => {
           )}
         </div>
       </div>
+    </div>
     );
   };
 
