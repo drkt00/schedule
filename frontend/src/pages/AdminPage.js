@@ -9,6 +9,7 @@ const TABS = [
     { key: "subjects", label: "Предмети" },
     { key: "groups", label: "Групи" },
     { key: "subgroups", label: "Підгрупи" },
+    { key: "deans", label: "Деканат" },
     { key: "teachers", label: "Викладачі" },
     { key: "students", label: "Студенти" },
     { key: "changeRequests", label: "Запити викладачів" },
@@ -37,6 +38,7 @@ const SEARCH_PLACEHOLDERS = {
     subjects: "Пошук за назвою предмета",
     groups: "Пошук групи або коду",
     subgroups: "Пошук підгруп чи групи",
+    deans: "Пошук співробітника деканату",
     teachers: "Пошук викладача чи ролі",
     students: "Пошук студента, ролі чи групи",
     changeRequests: "Пошук у запитах на зміни",
@@ -90,6 +92,7 @@ const AdminPage = () => {
     const [editingSubgroupId, setEditingSubgroupId] = useState(null);
     const [subgroupForm, setSubgroupForm] = useState({ ...DEFAULT_SUBGROUP_FORM });
     const [newSubgroupForms, setNewSubgroupForms] = useState({});
+    const [editingDeanId, setEditingDeanId] = useState(null);
     const [editingTeacherId, setEditingTeacherId] = useState(null);
     const [editingStudentId, setEditingStudentId] = useState(null);
     const [userForm, setUserForm] = useState({ ...DEFAULT_USER_FORM });
@@ -97,6 +100,7 @@ const AdminPage = () => {
         subjects: "",
         groups: "",
         subgroups: "",
+        deans: "",
         teachers: "",
         students: "",
         changeRequests: "",
@@ -564,10 +568,17 @@ const AdminPage = () => {
         if (forRole === "teacher") {
             setEditingTeacherId(user.id);
             setEditingStudentId(null);
+            setEditingDeanId(null);
         }
-        else {
+        else if (forRole === "student") {
             setEditingStudentId(user.id);
             setEditingTeacherId(null);
+            setEditingDeanId(null);
+        }
+        else {
+            setEditingDeanId(user.id);
+            setEditingTeacherId(null);
+            setEditingStudentId(null);
         }
         setUserForm({
             username: user.username,
@@ -579,6 +590,7 @@ const AdminPage = () => {
     const cancelUserEdit = () => {
         setEditingTeacherId(null);
         setEditingStudentId(null);
+        setEditingDeanId(null);
         setUserForm({ ...DEFAULT_USER_FORM });
     };
     const handleUpdateUser = async (userId) => {
@@ -725,8 +737,13 @@ const AdminPage = () => {
         const filteredItems = normalized
             ? items.filter((item) => [item.username, item.fullName ?? "", ROLE_LABEL[item.role], item.groupId ?? ""].some((value) => value.toLowerCase().includes(normalized)))
             : items;
-        return (_jsxs("div", { className: "admin-card", children: [_jsx("h3", { children: tabRole === "teacher" ? "Викладачі" : "Студенти" }), _jsxs("div", { className: "admin-table admin-table--users", children: [_jsxs("div", { className: "admin-table__header", children: [_jsx("span", { children: "\u041B\u043E\u0433\u0456\u043D" }), _jsx("span", { children: "\u041F\u0406\u0411" }), _jsx("span", { children: "\u0420\u043E\u043B\u044C" }), _jsx("span", { children: "\u0413\u0440\u0443\u043F\u0430" }), _jsx("span", { className: "admin-table__actions", "aria-hidden": true })] }), filteredItems.map((item) => {
-                            const isEditing = tabRole === "teacher" ? editingTeacherId === item.id : editingStudentId === item.id;
+        const heading = tabRole === "teacher" ? "Викладачі" : tabRole === "student" ? "Студенти" : "Деканат";
+        return (_jsxs("div", { className: "admin-card", children: [_jsx("h3", { children: heading }), _jsxs("div", { className: "admin-table admin-table--users", children: [_jsxs("div", { className: "admin-table__header", children: [_jsx("span", { children: "\u041B\u043E\u0433\u0456\u043D" }), _jsx("span", { children: "\u041F\u0406\u0411" }), _jsx("span", { children: "\u0420\u043E\u043B\u044C" }), _jsx("span", { children: "\u0413\u0440\u0443\u043F\u0430" }), _jsx("span", { className: "admin-table__actions", "aria-hidden": true })] }), filteredItems.map((item) => {
+                            const isEditing = tabRole === "teacher"
+                                ? editingTeacherId === item.id
+                                : tabRole === "student"
+                                    ? editingStudentId === item.id
+                                    : editingDeanId === item.id;
                             return (_jsxs("div", { className: "admin-table__row", children: [_jsx("div", { children: isEditing ? (_jsx("input", { type: "text", value: userForm.username, onChange: (event) => setUserForm((prev) => ({ ...prev, username: event.target.value })), disabled: mutationBusy })) : (_jsx("strong", { children: item.username })) }), _jsx("div", { children: isEditing ? (_jsx("input", { type: "text", value: userForm.fullName, onChange: (event) => setUserForm((prev) => ({ ...prev, fullName: event.target.value })), disabled: mutationBusy, placeholder: "\u041F\u0406\u0411" })) : (item.fullName ?? "—") }), _jsx("div", { children: isEditing ? (_jsx("select", { value: userForm.role, onChange: (event) => {
                                                 const nextRole = event.target.value;
                                                 setUserForm((prev) => ({
@@ -822,6 +839,8 @@ const AdminPage = () => {
                 return renderGroupsTab(currentSearch);
             case "subgroups":
                 return renderSubgroupsTab(currentSearch);
+            case "deans":
+                return overview ? renderUsersTab(overview.deans, "dean", currentSearch) : null;
             case "teachers":
                 return overview ? renderUsersTab(overview.teachers, "teacher", currentSearch) : null;
             case "students":

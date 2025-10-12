@@ -10,6 +10,22 @@ body {
   background-color: #f4f6f8;
 }
 
+@media (max-width: 1024px) {
+  :root {
+    font-size: 15px;
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    font-size: 14px;
+  }
+
+  body {
+    background-color: #ffffff;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -100,6 +116,45 @@ button {
   max-width: 360px;
   width: 100%;
   box-shadow: 0 24px 48px rgba(15, 23, 42, 0.15);
+}
+
+@media (max-width: 768px) {
+  .auth-page {
+    padding: 20px;
+  }
+
+  .auth-card {
+    padding: 28px;
+    box-shadow: 0 16px 32px rgba(15, 23, 42, 0.2);
+  }
+}
+
+@media (max-width: 480px) {
+  .auth-page {
+    padding: 16px;
+  }
+
+  .auth-card {
+    padding: 24px;
+    border-radius: 12px;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.18);
+  }
+
+  .auth-form label {
+    font-size: 14px;
+  }
+
+  .auth-form input,
+  .auth-form select {
+    font-size: 14px;
+    padding: 10px;
+  }
+
+  .auth-form button,
+  .auth-card button {
+    font-size: 14px;
+    padding: 10px;
+  }
 }
 
 .auth-form {
@@ -488,6 +543,50 @@ button {
   cursor: default;
 }
 
+@media (max-width: 1024px) {
+  .editor-page {
+    padding: 24px 20px;
+  }
+
+  .editor-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .editor-header__actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .editor-header__actions button {
+    flex: 1 1 160px;
+  }
+}
+
+@media (max-width: 640px) {
+  .editor-page {
+    padding: 20px 16px 32px;
+  }
+
+  .editor-header__brand {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .editor-header__actions {
+    gap: 8px;
+  }
+
+  .editor-header__actions button {
+    flex: 1 1 140px;
+    font-size: 14px;
+    padding: 8px 12px;
+  }
+}
+
 .editor-controls {
   display: grid;
   gap: 16px;
@@ -593,6 +692,21 @@ button {
   color: #1f2933;
 }
 
+@media (max-width: 640px) {
+  .editor-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .control-group {
+    padding: 14px;
+    gap: 10px;
+  }
+
+  .control-group button {
+    width: 100%;
+  }
+}
+
 .schedule-board {
   display: grid;
   gap: 12px;
@@ -653,6 +767,100 @@ button {
 .schedule-variant-layout.variant-count-2 .variant-column {
   min-width: auto;
   width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .schedule-board__title {
+    font-size: 18px;
+  }
+
+  .schedule-variant-layout {
+    gap: 20px;
+  }
+
+  .variant-column {
+    min-width: min(480px, 100%);
+  }
+}
+
+@media (max-width: 768px) {
+  .schedule-board {
+    padding-bottom: 8px;
+  }
+
+  .schedule-board__title {
+    font-size: 17px;
+  }
+
+  .variant-column {
+    min-width: min(420px, 100%);
+  }
+
+  .grid-header,
+  .grid-time {
+    padding: 10px;
+    font-size: 13px;
+  }
+
+  .grid-cell {
+    min-height: 120px;
+    padding: 6px;
+  }
+
+  .schedule-card {
+    padding: 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .schedule-variant-layout {
+    gap: 16px;
+  }
+
+  .variant-column {
+    min-width: 100%;
+  }
+
+  .schedule-grid {
+    grid-template-columns: 110px repeat(5, minmax(160px, 1fr)) !important;
+  }
+
+  .grid-time {
+    font-size: 12px;
+  }
+
+  .grid-cell {
+    min-height: 110px;
+  }
+
+  .schedule-card__title {
+    font-size: 15px;
+  }
+
+  .schedule-card__meta {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .schedule-grid {
+    grid-template-columns: 96px repeat(5, minmax(150px, 1fr)) !important;
+  }
+
+  .grid-header,
+  .grid-time {
+    font-size: 12px;
+    padding: 8px;
+  }
+
+  .grid-cell {
+    min-height: 100px;
+    padding: 6px 4px;
+  }
+
+  .schedule-card {
+    gap: 6px;
+  }
 }
 
 .empty-variant {
@@ -798,6 +1006,58 @@ button {
   cursor: default;
 }
 
+@media (max-width: 1024px) {
+  .teacher-page {
+    padding: 28px 20px 40px;
+  }
+
+  .teacher-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+
+  .teacher-header__actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .teacher-header__actions button {
+    flex: 1 1 160px;
+  }
+}
+
+@media (max-width: 640px) {
+  .teacher-page {
+    padding: 24px 16px 36px;
+    gap: 20px;
+  }
+
+  .teacher-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .teacher-controls__group {
+    padding: 14px;
+  }
+
+  .teacher-header__actions {
+    gap: 8px;
+  }
+
+  .teacher-header__actions button {
+    flex: 1 1 140px;
+    font-size: 14px;
+    padding: 8px 12px;
+  }
+
+  .teacher-day-view__header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+
 .teacher-controls {
   display: grid;
   gap: 16px;
@@ -898,6 +1158,17 @@ button {
   box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
   display: grid;
   gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .teacher-lesson-card {
+    padding: 14px;
+    gap: 10px;
+  }
+
+  .teacher-lesson-card__meta {
+    font-size: 13px;
+  }
 }
 
 .teacher-lesson-card__header {
@@ -1642,6 +1913,40 @@ button {
   border: 1px solid #2563eb;
 }
 
+@media (max-width: 900px) {
+  .student-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 20px;
+  }
+
+  .student-header__actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .student-header__actions button {
+    flex: 1 1 180px;
+  }
+}
+
+@media (max-width: 640px) {
+  .student-page {
+    padding: 24px 16px 40px;
+  }
+
+  .student-header__actions {
+    gap: 8px;
+  }
+
+  .student-header__actions button,
+  .student-header__actions .btn {
+    flex: 1 1 140px;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+}
+
 .student-section {
   display: grid;
   gap: 24px;
@@ -1704,6 +2009,26 @@ button {
 .student-group-summary {
   font-size: 16px;
   color: #1f2933;
+}
+
+@media (max-width: 640px) {
+  .student-card {
+    padding: 20px;
+    border-radius: 14px;
+  }
+
+  .student-group-form {
+    max-width: none;
+  }
+
+  .student-group-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .student-group-actions button {
+    width: 100%;
+  }
 }
 
 .student-controls {
@@ -1772,6 +2097,23 @@ button {
   gap: 24px;
 }
 
+@media (max-width: 640px) {
+  .student-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .student-controls__group {
+    padding: 14px;
+    border-radius: 12px;
+  }
+
+  .student-schedule {
+    padding: 20px;
+    border-radius: 14px;
+    gap: 20px;
+  }
+}
+
 .student-day-view {
   display: grid;
   gap: 20px;
@@ -1793,6 +2135,14 @@ button {
 .student-day-view__header span {
   font-weight: 600;
   color: #475569;
+}
+
+@media (max-width: 640px) {
+  .student-day-view__header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
 }
 
 .student-day-view__list {
@@ -1915,6 +2265,29 @@ button {
   gap: 12px;
   font-size: 13px;
   color: #475569;
+}
+
+@media (max-width: 640px) {
+  .student-lesson {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .student-lesson__header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .student-lesson__details {
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .student-lesson-subgroup__details {
+    gap: 8px;
+    font-size: 12px;
+  }
 }
 
 .admin-form-inline button {
