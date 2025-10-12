@@ -14,6 +14,27 @@ const DAY_OPTIONS = [
     { value: 4, label: "П’ятниця", short: "Пт" }
 ];
 const DEFAULT_DAY = DAY_OPTIONS[0]?.value ?? 0;
+const FIRST_WEEK_START = new Date(2025, 8, 8); // 8 вересня 2025, початок 1го варіанту
+const getCurrentWeekVariant = (today) => {
+    const diffMs = today.getTime() - FIRST_WEEK_START.getTime();
+    if (diffMs < 0) {
+        return WEEK_VARIANTS[0];
+    }
+    const diffWeeks = Math.floor(diffMs / (7 * 24 * 60 * 60 * 1000));
+    return diffWeeks % 2 === 0 ? WEEK_VARIANTS[0] : WEEK_VARIANTS[1];
+};
+const getCurrentDayValue = (today) => {
+    const weekday = today.getDay();
+    // getDay(): 0 неділя ... 6 субота; перетворюємо на 0..4 (пн-пт)
+    if (weekday === 0) {
+        return DAY_OPTIONS[0]?.value ?? DEFAULT_DAY;
+    }
+    if (weekday === 6) {
+        return DAY_OPTIONS[4]?.value ?? DEFAULT_DAY;
+    }
+    const option = DAY_OPTIONS.find((day) => day.value === weekday - 1);
+    return option ? option.value : DEFAULT_DAY;
+};
 const sortByTimeSlot = (slot) => {
     const index = TIME_SLOTS.indexOf(slot);
     return index === -1 ? TIME_SLOTS.length : index;
@@ -35,8 +56,8 @@ const StudentSchedulePage = () => {
     const [error, setError] = useState(null);
     const [isEditingGroup, setIsEditingGroup] = useState(() => !user?.groupId);
     const [viewMode, setViewMode] = useState("day");
-    const [selectedWeekType, setSelectedWeekType] = useState(WEEK_VARIANTS[0]);
-    const [selectedDay, setSelectedDay] = useState(DEFAULT_DAY);
+    const [selectedWeekType, setSelectedWeekType] = useState(() => getCurrentWeekVariant(new Date()));
+    const [selectedDay, setSelectedDay] = useState(() => getCurrentDayValue(new Date()));
     const [viewInitialized, setViewInitialized] = useState(false);
     useEffect(() => {
         if (!user?.groupId) {
@@ -87,8 +108,8 @@ const StudentSchedulePage = () => {
     useEffect(() => {
         setSelectedGroup(user?.groupId ?? "");
         setViewMode("day");
-        setSelectedWeekType(WEEK_VARIANTS[0]);
-        setSelectedDay(DEFAULT_DAY);
+        setSelectedWeekType(getCurrentWeekVariant(new Date()));
+        setSelectedDay(getCurrentDayValue(new Date()));
         setViewInitialized(false);
     }, [user?.groupId]);
     const loadSchedule = async (groupId) => {
@@ -125,14 +146,31 @@ const StudentSchedulePage = () => {
         if (schedule.length === 0) {
             return;
         }
-        const variantWithEntries = WEEK_VARIANTS.find((variant) => schedule.some((entry) => entry.weekType === variant));
-        if (variantWithEntries) {
-            setSelectedWeekType(variantWithEntries);
-            const days = schedule
-                .filter((entry) => entry.weekType === variantWithEntries)
-                .map((entry) => entry.dayOfWeek);
-            if (days.length > 0) {
-                setSelectedDay(Math.min(...days));
+        const today = new Date();
+        const currentVariant = getCurrentWeekVariant(today);
+        const currentDay = getCurrentDayValue(today);
+        const entriesForCurrentVariant = schedule.filter((entry) => entry.weekType === currentVariant);
+        if (entriesForCurrentVariant.length > 0) {
+            setSelectedWeekType(currentVariant);
+            const hasToday = entriesForCurrentVariant.some((entry) => entry.dayOfWeek === currentDay);
+            if (hasToday) {
+                setSelectedDay(currentDay);
+            }
+            else {
+                const minDay = entriesForCurrentVariant.reduce((min, entry) => (entry.dayOfWeek < min ? entry.dayOfWeek : min), entriesForCurrentVariant[0].dayOfWeek);
+                setSelectedDay(minDay);
+            }
+        }
+        else {
+            const variantWithEntries = WEEK_VARIANTS.find((variant) => schedule.some((entry) => entry.weekType === variant));
+            if (variantWithEntries) {
+                setSelectedWeekType(variantWithEntries);
+                const days = schedule
+                    .filter((entry) => entry.weekType === variantWithEntries)
+                    .map((entry) => entry.dayOfWeek);
+                if (days.length > 0) {
+                    setSelectedDay(Math.min(...days));
+                }
             }
         }
         setViewInitialized(true);
