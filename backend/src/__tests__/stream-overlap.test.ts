@@ -40,6 +40,47 @@ describe("Stream lecture overlap rules", () => {
     expect(res2.statusCode).toBe(201);
   });
 
+  it("rejects stream overlap when classroom differs", async () => {
+    await request(app).post("/auth/register").send({ username: "admin3", password: "pass" });
+    const db = await getDb();
+    await db.run(`UPDATE users SET role = 'admin' WHERE username = ?`, "admin3");
+    const login = await request(app).post("/auth/login").send({ username: "admin3", password: "pass" });
+    const token = login.body.token as string;
+
+    await db.run(`INSERT INTO users (username, password, role, groupId) VALUES (?, ?, 'teacher', NULL)`, "t4", "x");
+
+    const first = await request(app)
+      .post("/schedule")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        groupId: "G6",
+        subject: "Chemistry",
+        teacherId: "t4",
+        classroom: "R10",
+        dayOfWeek: 3,
+        timeSlot: "11:00-12:20",
+        weekType: "variant1",
+        isStreamLecture: true
+      });
+    expect(first.statusCode).toBe(201);
+
+    const second = await request(app)
+      .post("/schedule")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        groupId: "G7",
+        subject: "Chemistry",
+        teacherId: "t4",
+        classroom: "R11",
+        dayOfWeek: 3,
+        timeSlot: "11:00-12:20",
+        weekType: "variant1",
+        isStreamLecture: true
+      });
+
+    expect(second.statusCode).toBe(409);
+  });
+
   it("disallows overlap when not stream or teacher/subject differ", async () => {
     // register admin
     await request(app).post("/auth/register").send({ username: "admin2", password: "pass" });

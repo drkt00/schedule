@@ -337,21 +337,12 @@ const StudentSchedulePage = () => {
               </label>
             </div>
           )}
-          <button type="button" className="btn btn--ghost" onClick={() => setIsEditingGroup(true)}>
-            Змінити групу
-          </button>
-          <button type="button" className="btn btn--ghost" onClick={handleSignOut}>
-            Вийти
-          </button>
         </div>
       </header>
 
       <section className="student-section">
         <div className="student-card">
           <h2>Вибір навчальної групи</h2>
-          <p className="student-muted">
-            Оберіть свою академічну групу, щоб переглянути актуальний розклад. Ви можете змінити вибір у разі помилки.
-          </p>
           {isEditingGroup ? (
             <form className="student-group-form" onSubmit={handleSaveGroup}>
               <label>
@@ -404,7 +395,9 @@ const StudentSchedulePage = () => {
       <section className="student-section">
         <div className="student-card">
           <h2>Розклад занять</h2>
-          {!hasGroup && <p className="student-muted">Спочатку оберіть групу, щоб побачити розклад.</p>}
+          <p className="student-muted">
+            Оберіть або змініть свою академічну групу, щоб переглянути актуальний розклад. Ви можете змінити вибір у разі помилки.
+          </p>
           {hasGroup && loadingSchedule && <p>Завантаження розкладу…</p>}
           {hasGroup && !loadingSchedule && schedule.length === 0 && (
             <p className="student-muted">Для цієї групи ще не додано занять.</p>
@@ -446,6 +439,23 @@ const StudentSchedulePage = () => {
                       ))}
                     </select>
                   </label>
+                  <div className="student-schedule-footer" style={{ marginTop: 24, display: "flex", flexDirection: "column", gap: 16 }}>
+                    {!isEditingGroup && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost"
+                        onClick={() => {
+                          setSelectedGroup(user?.groupId ?? "");
+                          setIsEditingGroup(true);
+                        }}
+                      >
+                        Змінити групу
+                      </button>
+                    )}
+                    <button type="button" className="btn btn--ghost" onClick={handleSignOut}>
+                      Вийти
+                    </button>
+                  </div>
                 </div>
                 <div className="student-controls__group">
                   {/* Student-facing stream control removed per UX change; streams are managed by деканат/editor */}

@@ -1638,7 +1638,13 @@ async function findScheduleConflicts(
         const sameTeacher = existingAssignment.teacherId === candidateAssignment.teacherId;
         const sameSubject = (entry.subject === (candidate as any).subject) || false;
 
-        const allowOverlapForStream = candidateIsStream && existingIsStream && sameTeacher && sameSubject;
+        const sameClassroom = existingAssignment.classroom === candidateAssignment.classroom;
+        const allowOverlapForStream =
+          candidateIsStream &&
+          existingIsStream &&
+          sameTeacher &&
+          sameSubject &&
+          sameClassroom;
 
         // teacher conflict: normally if same teacher -> conflict, but allow overlap for stream lectures with same teacher+subject
         if (sameTeacher && !allowOverlapForStream) {
@@ -1660,7 +1666,7 @@ async function findScheduleConflicts(
         }
 
         // classroom conflict: allow overlap in case of stream lectures when same teacher AND same subject
-        if (!allowClassroomOverlap && !allowOverlapForStream && existingAssignment.classroom === candidateAssignment.classroom) {
+  if (!allowClassroomOverlap && !allowOverlapForStream && sameClassroom) {
           conflicts.push({
             type: "classroom",
             teacherId: existingAssignment.teacherId,
