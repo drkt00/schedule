@@ -63,6 +63,39 @@ describe("Auth and schedule flow", () => {
     adminToken = response.body.token;
   });
 
+  it("creates base academic fixtures", async () => {
+    const groupResponse = await request(app)
+      .post("/admin/groups")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ code: "МН-3", displayName: "МН-3" });
+
+    expect(groupResponse.statusCode).toBe(201);
+    expect(groupResponse.body).toMatchObject({ code: "МН-3", displayName: "МН-3" });
+  expect(typeof groupResponse.body.id).toBe("number");
+
+    const subgroups = [
+      { name: "МН-31", position: 1 },
+      { name: "МН-32", position: 2 }
+    ];
+
+    for (const subgroup of subgroups) {
+      const subgroupResponse = await request(app)
+        .post(`/admin/groups/${groupResponse.body.code}/subgroups`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send(subgroup);
+
+      expect(subgroupResponse.statusCode).toBe(201);
+      expect(subgroupResponse.body).toMatchObject(subgroup);
+    }
+
+    const csGroupResponse = await request(app)
+      .post("/admin/groups")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ code: "CS-101", displayName: "CS-101" });
+
+    expect(csGroupResponse.statusCode).toBe(201);
+  });
+
   it("creates a schedule entry", async () => {
     const response = await request(app)
       .post("/schedule")

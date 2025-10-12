@@ -147,68 +147,8 @@ export async function getDb() {
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_createdAt ON audit_logs (createdAt DESC);`);
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs (entityType, entityId);`);
 
-    await seedDefaultGroups(db);
-    await seedDefaultSubjects(db);
-    await seedDefaultSubgroups(db);
   }
   return dbInstance;
-}
-
-const DEFAULT_GROUPS: Array<{ code: string; displayName: string }> = [
-  { code: "CS-101", displayName: "CS-101" },
-  { code: "МН-3", displayName: "МН-3" },
-  { code: "PH-204", displayName: "PH-204" }
-];
-
-const DEFAULT_SUBGROUPS: Array<{ groupId: string; name: string; position: number }> = [
-  { groupId: "МН-3", name: "МН-31", position: 1 },
-  { groupId: "МН-3", name: "МН-32", position: 2 }
-];
-
-const DEFAULT_SUBJECTS: Array<{ name: string; defaultLessonType: string }> = [
-  { name: "Алгоритми", defaultLessonType: "lecture" },
-  { name: "Архітектура комп'ютерів", defaultLessonType: "lecture" },
-  { name: "Вища математика", defaultLessonType: "lecture" },
-  { name: "Практика з математики", defaultLessonType: "seminar" }
-];
-
-async function seedDefaultGroups(db: Database<sqlite3.Database, sqlite3.Statement>) {
-  const insert = await db.prepare(
-    `INSERT OR IGNORE INTO academic_groups (code, displayName) VALUES (?, ?)`
-  );
-  try {
-    for (const item of DEFAULT_GROUPS) {
-      await insert.run(item.code, item.displayName);
-    }
-  } finally {
-    await insert.finalize();
-  }
-}
-
-async function seedDefaultSubgroups(db: Database<sqlite3.Database, sqlite3.Statement>) {
-  const insert = await db.prepare(
-    `INSERT OR IGNORE INTO group_subgroups (groupId, name, position) VALUES (?, ?, ?)`
-  );
-  try {
-    for (const item of DEFAULT_SUBGROUPS) {
-      await insert.run(item.groupId, item.name, item.position);
-    }
-  } finally {
-    await insert.finalize();
-  }
-}
-
-async function seedDefaultSubjects(db: Database<sqlite3.Database, sqlite3.Statement>) {
-  const insert = await db.prepare(
-    `INSERT OR IGNORE INTO subjects (name, defaultLessonType) VALUES (?, ?)`
-  );
-  try {
-    for (const item of DEFAULT_SUBJECTS) {
-      await insert.run(item.name, item.defaultLessonType);
-    }
-  } finally {
-    await insert.finalize();
-  }
 }
 
 export async function closeDb() {
