@@ -76,23 +76,54 @@ const defaultState: SchedulePayload = {
   subgroups: null
 };
 
+type ScheduleSubgroupFormState = Omit<ScheduleSubgroup, "isActive"> & {
+  isActive?: boolean | null;
+};
+
 const createSubgroupTemplates = (
   payload: SchedulePayload,
   definitions: GroupSubgroupDefinition[],
-  existing?: ScheduleSubgroup[] | null
-): ScheduleSubgroup[] =>
-  definitions.map((definition, index) => {
-    const existingItem = existing?.[index];
+  existing?: Array<ScheduleSubgroupFormState | ScheduleSubgroup> | null
+): ScheduleSubgroupFormState[] => {
+  const existingList = existing ?? undefined;
+  const existingByName = new Map<string, ScheduleSubgroupFormState>();
+
+  if (existingList) {
+    existingList.forEach((item) => {
+      if (item && typeof item === "object" && "name" in item && typeof item.name === "string") {
+        existingByName.set(item.name, item as ScheduleSubgroupFormState);
+      }
+    });
+  }
+
+  const hasExistingData = existingByName.size > 0;
+
+  return definitions.map((definition, index) => {
     const defaultLessonType = LESSON_TYPES[Math.min(index, LESSON_TYPES.length - 1)];
-    const lessonType = existingItem?.lessonType ?? (index === 0 ? payload.lessonType : defaultLessonType);
+    const existingItem =
+      existingByName.get(definition.name) ??
+      (existingList && existingList[index] && existingList[index]!.name === definition.name
+        ? (existingList[index] as ScheduleSubgroupFormState)
+        : undefined);
+
+    const lessonType =
+      existingItem?.lessonType ?? (index === 0 ? payload.lessonType : defaultLessonType);
+
     return {
       name: definition.name,
       subject: existingItem?.subject ?? (index === 0 ? payload.subject : ""),
       teacherId: existingItem?.teacherId ?? (index === 0 ? payload.teacherId : ""),
       classroom: existingItem?.classroom ?? (index === 0 ? payload.classroom : ""),
-      lessonType
-    } satisfies ScheduleSubgroup;
+      lessonType,
+      isActive:
+        existingItem !== undefined
+          ? existingItem.isActive !== false
+          : hasExistingData
+          ? false
+          : true
+    } satisfies ScheduleSubgroupFormState;
   });
+};
 
 const ScheduleForm = ({
   isOpen,
@@ -219,20 +250,21 @@ const ScheduleForm = ({
   useEffect(() => {
     if (initialData) {
       const { id: _id, ...rest } = initialData;
+      const hasInitialSubgroups = Boolean(initialData.subgroups && initialData.subgroups.length > 0);
       setFormState({
         ...defaultState,
         ...rest,
         lessonType: rest.lessonType ?? defaultState.lessonType,
-        subgroups:
-          initialData.subgroups && initialData.subgroups.length === 2
-            ? initialData.subgroups.map((subgroup, index) => ({
-                ...subgroup,
-                lessonType:
-                  subgroup.lessonType ?? LESSON_TYPES[Math.min(index, LESSON_TYPES.length - 1)]
-              }))
-            : null
+        subgroups: hasInitialSubgroups
+          ? initialData.subgroups?.map((subgroup, index) => ({
+              ...subgroup,
+              lessonType:
+                subgroup.lessonType ?? LESSON_TYPES[Math.min(index, LESSON_TYPES.length - 1)],
+              isActive: true
+            })) ?? null
+          : null
       });
-      setIsSplit(Boolean(initialData.subgroups && initialData.subgroups.length === 2));
+      setIsSplit(hasInitialSubgroups);
   setAllowOverlap(Boolean((initialData as any).allowClassroomOverlap));
   setIsStreamLecture(Boolean((initialData as any).isStreamLecture));
       queueTeacherFetch(rest.teacherId ?? "");
@@ -414,7 +446,7 @@ const ScheduleForm = ({
         if (itemIndex !== index) {
           return item;
         }
-        const updated: ScheduleSubgroup = { ...item, [key]: value };
+        const updated: ScheduleSubgroupFormState = { ...item, [key]: value };
         if (key === "subject") {
           const defaultType = resolveSubjectLessonType(value as string);
           if (defaultType) {
@@ -444,11 +476,46 @@ const ScheduleForm = ({
     });
   };
 
-  const buildPayload = (): SchedulePayload => {
-    const activeSubgroups =
+  const handleSubgroupActiveToggle = (index: number, active: boolean) => {
+    setFormState((prev) => {
+      if (!prev.subgroups) {
+        return prev;
+      }
+
+      const nextSubgroups = prev.subgroups.map((item, itemIndex) =>
+        itemIndex === index
+          ? {
+              ...item,
+              isActive: active
+            }
+          : item
+      );
+
+      return {
+        ...prev,
+        subgroups: nextSubgroups
+      };
+    });
+
+    if (active) {
+      setSubgroupError(null);
+    }
+  };
+
+  const buildPayload = (
+    resolvedSubgroups?: ScheduleSubgroupFormState[] | null
+  ): SchedulePayload => {
+    const resolved =
       isSplit && subgroupOptions.length > 0
-        ? formState.subgroups ?? createSubgroupTemplates(formState, subgroupOptions)
+        ? resolvedSubgroups ?? formState.subgroups ?? createSubgroupTemplates(formState, subgroupOptions)
         : null;
+
+    const activeSubgroups = resolved
+      ? resolved
+          .filter((item) => item.isActive !== false)
+          .map(({ isActive, ...rest }) => rest)
+      : null;
+
     const primary = activeSubgroups?.[0];
 
     return {
@@ -457,9 +524,9 @@ const ScheduleForm = ({
       teacherId: primary ? primary.teacherId : formState.teacherId,
       classroom: primary ? primary.classroom : formState.classroom,
       lessonType: primary ? primary.lessonType : formState.lessonType,
-      subgroups: isSplit ? activeSubgroups : null
-      ,allowClassroomOverlap: allowOverlap ? true : undefined
-      ,isStreamLecture: isStreamLecture ? true : undefined
+      subgroups: isSplit ? activeSubgroups : null,
+      allowClassroomOverlap: allowOverlap ? true : undefined,
+      isStreamLecture: isStreamLecture ? true : undefined
     };
   };
 
@@ -468,24 +535,32 @@ const ScheduleForm = ({
       return;
     }
 
-    if (
-      isSplit &&
-      subgroupOptions.length > 0 &&
-      (!formState.subgroups || formState.subgroups.length !== subgroupOptions.length)
-    ) {
-      setFormState((prev) => {
-        const nextSubgroups = createSubgroupTemplates(prev, subgroupOptions, prev.subgroups);
-        const primary = nextSubgroups[0];
-        return {
+    let resolvedSubgroups: ScheduleSubgroupFormState[] | null = null;
+
+    if (isSplit && subgroupOptions.length > 0) {
+      const nextSubgroups = createSubgroupTemplates(formState, subgroupOptions, formState.subgroups);
+
+      if (!formState.subgroups || formState.subgroups.length !== nextSubgroups.length) {
+        setFormState((prev) => ({
           ...prev,
-          lessonType: primary?.lessonType ?? prev.lessonType,
+          lessonType: nextSubgroups[0]?.lessonType ?? prev.lessonType,
           subgroups: nextSubgroups
-        };
-      });
-      return;
+        }));
+        setSubgroupError(null);
+        return;
+      }
+
+      const activeCount = nextSubgroups.filter((item) => item.isActive !== false).length;
+      if (activeCount === 0) {
+        setSubgroupError("Щонайменше одна підгрупа має мати заняття.");
+        return;
+      }
+
+      resolvedSubgroups = nextSubgroups;
+      setSubgroupError(null);
     }
 
-    const payload = buildPayload();
+    const payload = buildPayload(resolvedSubgroups);
 
     setIsSubmitting(true);
     try {
@@ -500,10 +575,9 @@ const ScheduleForm = ({
     void submit("current");
   };
 
-  const subgroupValues:
-    ScheduleSubgroup[] =
+  const subgroupValues: ScheduleSubgroupFormState[] =
     isSplit && subgroupOptions.length > 0
-      ? formState.subgroups ?? createSubgroupTemplates(formState, subgroupOptions)
+      ? createSubgroupTemplates(formState, subgroupOptions, formState.subgroups)
       : [];
 
   return (
@@ -618,11 +692,26 @@ const ScheduleForm = ({
 
           {isSplit && (
             <div className="subgroup-sections">
-              {subgroupValues.map((subgroup, index) => (
-                <fieldset key={subgroup.name || index} className="subgroup-section">
+              {subgroupValues.map((subgroup, index) => {
+                const isActive = subgroup.isActive !== false;
+                return (
+                  <fieldset
+                    key={subgroup.name || index}
+                    className={`subgroup-section${isActive ? "" : " subgroup-section--inactive"}`}
+                  >
                   <legend>
                     Підгрупа {index + 1}: {subgroupOptions[index]?.name ?? subgroup.name ?? `№${index + 1}`}
                   </legend>
+                  <label className="checkbox-field subgroup-toggle">
+                    <input
+                      type="checkbox"
+                        checked={isActive}
+                        onChange={(event) =>
+                          handleSubgroupActiveToggle(index, event.target.checked)
+                        }
+                    />
+                    <span>У підгрупи є заняття</span>
+                  </label>
                   <label>
                     Предмет
                     <input
@@ -632,7 +721,8 @@ const ScheduleForm = ({
                       onChange={(event) =>
                         handleSubgroupChange(index, "subject", event.target.value)
                       }
-                      required
+                      required={isActive}
+                      disabled={!isActive}
                     />
                   </label>
                   <label>
@@ -642,6 +732,7 @@ const ScheduleForm = ({
                       onChange={(event) =>
                         handleSubgroupChange(index, "lessonType", event.target.value as LessonType)
                       }
+                      disabled={!isActive}
                     >
                       {lessonTypeOptions.map((option) => (
                         <option key={option.value} value={option.value}>
@@ -663,7 +754,8 @@ const ScheduleForm = ({
                           queueTeacherFetch(nextValue);
                         }
                       }
-                      required
+                      required={isActive}
+                      disabled={!isActive}
                     />
                   </label>
                   <label>
@@ -674,11 +766,13 @@ const ScheduleForm = ({
                       onChange={(event) =>
                         handleSubgroupChange(index, "classroom", event.target.value)
                       }
-                      required
+                      required={isActive}
+                      disabled={!isActive}
                     />
                   </label>
-                </fieldset>
-              ))}
+                  </fieldset>
+                );
+              })}
             </div>
           )}
 

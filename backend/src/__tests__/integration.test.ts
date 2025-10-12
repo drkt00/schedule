@@ -158,16 +158,15 @@ describe("Auth and schedule flow", () => {
         weekType: "variant1",
         subgroups: [
           {
+            name: "МН-31",
             subject: "Вища математика (лекція)",
             teacherId: "math-lecturer",
             classroom: "401",
             lessonType: "lecture"
           },
           {
-            subject: "Вища математика (практика)",
-            teacherId: "math-practice",
-            classroom: "402",
-            lessonType: "seminar"
+            name: "МН-32",
+            isActive: false
           }
         ]
       });
@@ -186,9 +185,9 @@ describe("Auth and schedule flow", () => {
     const [entry] = listResponse.body;
     expect(entry.weekType).toBe("variant1");
     expect(entry.subgroups).toBeDefined();
-    expect(entry.subgroups).toHaveLength(2);
-    const names = entry.subgroups.map((subgroup: any) => subgroup.name);
-    expect(names).toEqual(expect.arrayContaining(["МН-31", "МН-32"]));
+    expect(entry.subgroups).toHaveLength(1);
+    const [subgroup] = entry.subgroups;
+    expect(subgroup.name).toBe("МН-31");
   });
 
   it("deletes a schedule entry", async () => {

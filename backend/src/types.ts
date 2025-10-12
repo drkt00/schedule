@@ -47,6 +47,7 @@ export interface ScheduleSubgroup {
   classroom: string;
   lessonType: LessonType;
   teacherName?: string | null;
+  isActive?: boolean | null;
 }
 
 export interface ScheduleEntry {

@@ -931,8 +931,8 @@ async function normalizeSubgroups(
     return undefined;
   }
 
-  if (!Array.isArray(value) || value.length === 0) {
-    return undefined;
+  if (!Array.isArray(value)) {
+    return null;
   }
 
   const definitions = await getSubgroupDefinitions(db, groupId);
@@ -940,15 +940,40 @@ async function normalizeSubgroups(
     return null;
   }
 
-  if (value.length !== definitions.length) {
-    return null;
-  }
-
+  const order = new Map<string, number>(definitions.map((definition, index) => [definition.name, index]));
   const normalized: ScheduleSubgroup[] = [];
+  const usedNames = new Set<string>();
 
   for (let index = 0; index < value.length; index += 1) {
     const rawItem = value[index];
-    if (!rawItem || typeof rawItem !== "object") {
+
+    if (rawItem === null || rawItem === undefined) {
+      continue;
+    }
+
+    if (typeof rawItem !== "object") {
+      return null;
+    }
+
+    const isActive = (rawItem as any).isActive;
+    if (isActive === false) {
+      continue;
+    }
+
+    const providedName = ensureString((rawItem as any).name);
+    let definition: SubgroupDefinition | undefined;
+
+    if (providedName) {
+      definition = definitions.find((item) => item.name === providedName);
+    } else if (index < definitions.length) {
+      definition = definitions[index];
+    }
+
+    if (!definition) {
+      return null;
+    }
+
+    if (usedNames.has(definition.name)) {
       return null;
     }
 
@@ -957,25 +982,30 @@ async function normalizeSubgroups(
     const classroom = ensureString((rawItem as any).classroom);
     const rawLessonType = (rawItem as any).lessonType;
     const lessonType = ensureLessonType(rawLessonType ?? defaultLessonType);
-    const providedName = ensureString((rawItem as any).name);
-    const expectedName = definitions[index].name;
 
     if (!subject || !teacherId || !classroom || !lessonType) {
       return null;
     }
 
-    if (providedName && providedName !== expectedName) {
-      return null;
-    }
-
     normalized.push({
-      name: expectedName,
+      name: definition.name,
       subject,
       teacherId,
       classroom,
       lessonType
     });
+    usedNames.add(definition.name);
   }
+
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  normalized.sort((a, b) => {
+    const aIndex = order.get(a.name) ?? 0;
+    const bIndex = order.get(b.name) ?? 0;
+    return aIndex - bIndex;
+  });
 
   return normalized;
 }

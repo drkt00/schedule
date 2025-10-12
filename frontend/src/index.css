@@ -1438,6 +1438,21 @@ button {
   font-weight: 500;
 }
 
+.subgroup-toggle {
+  margin-bottom: 8px;
+}
+
+.subgroup-section--inactive {
+  opacity: 0.65;
+  background: #f8fafc;
+  border-style: dashed;
+}
+
+.subgroup-section--inactive input,
+.subgroup-section--inactive select {
+  background: rgba(148, 163, 184, 0.12);
+}
+
 .modal-form input,
 .modal-form select {
   padding: 10px 12px;
