@@ -6,8 +6,10 @@ import type { Role, User } from "@/types";
 interface AuthState {
   user: User | null;
   token: string | null;
+  sessionToken: string | null;
+  sessionExpiresAt: string | null;
   shouldPromptFullName: boolean;
-  setAuth: (user: User, token: string) => void;
+  setAuth: (user: User, token: string, sessionToken: string, sessionExpiresAt: string) => void;
   setUser: (user: User) => void;
   clearAuth: () => void;
 }
@@ -22,24 +24,37 @@ type Setter = (
 const createAuthState = (set: Setter): AuthState => ({
   user: null,
   token: null,
+  sessionToken: null,
+  sessionExpiresAt: null,
   shouldPromptFullName: false,
-  setAuth: (user: User, token: string) =>
+  setAuth: (user: User, token: string, sessionToken: string, sessionExpiresAt: string) =>
     set({
       user,
       token,
+      sessionToken,
+      sessionExpiresAt,
       shouldPromptFullName: user.role === "teacher" && !user.fullName
     }),
   setUser: (user: User) =>
     set((state: AuthState) => ({
       user,
       token: state.token,
+      sessionToken: state.sessionToken,
+      sessionExpiresAt: state.sessionExpiresAt,
       shouldPromptFullName: user.fullName
         ? false
         : state.user && state.user.role !== "teacher" && user.role === "teacher"
         ? true
         : state.shouldPromptFullName
     })),
-  clearAuth: () => set({ user: null, token: null, shouldPromptFullName: false })
+  clearAuth: () =>
+    set({
+      user: null,
+      token: null,
+      sessionToken: null,
+      sessionExpiresAt: null,
+      shouldPromptFullName: false
+    })
 });
 
 export const useAuthStore = create<AuthState>()(

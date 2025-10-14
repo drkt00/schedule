@@ -8,6 +8,7 @@ const teacherSeeds = ["t1", "t2", "math-lecturer", "math-practice"];
 
 let app: Awaited<ReturnType<typeof createApp>>;
 let adminToken = "";
+let adminSessionToken = "";
 let scheduleId: number;
 let studentId = 0;
 let adminSubjectId = 0;
@@ -15,7 +16,9 @@ let adminGroupId = 0;
 let adminSubgroupId = 0;
 let deanUserId = 0;
 let deanToken = "";
+let deanSessionToken = "";
 let teacherToken = "";
+let teacherSessionToken = "";
 let teacherScheduleId = 0;
 let pendingRequestId = 0;
 let rejectedRequestId = 0;
@@ -60,7 +63,23 @@ describe("Auth and schedule flow", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body.token).toBeDefined();
+    expect(typeof response.body.sessionToken).toBe("string");
+    expect(typeof response.body.sessionExpiresAt).toBe("string");
     adminToken = response.body.token;
+    adminSessionToken = response.body.sessionToken;
+  });
+
+  it("refreshes admin session", async () => {
+    const response = await request(app)
+      .post("/auth/refresh")
+      .send({ sessionToken: adminSessionToken });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.token).toBeDefined();
+    expect(typeof response.body.sessionToken).toBe("string");
+    expect(response.body.sessionToken).not.toBe(adminSessionToken);
+    adminToken = response.body.token;
+    adminSessionToken = response.body.sessionToken;
   });
 
   it("creates base academic fixtures", async () => {
@@ -201,6 +220,7 @@ describe("Auth and schedule flow", () => {
 
 describe("Role restrictions", () => {
   let studentToken = "";
+  let studentSessionToken = "";
 
   it("registers a student", async () => {
     const response = await request(app)
@@ -239,6 +259,8 @@ describe("Role restrictions", () => {
 
     expect(response.statusCode).toBe(200);
     studentToken = response.body.token;
+    studentSessionToken = response.body.sessionToken;
+    expect(typeof studentSessionToken).toBe("string");
   });
 
   it("forbids student from creating schedule entries", async () => {
@@ -403,6 +425,8 @@ describe("Admin endpoints", () => {
 
     expect(loginResponse.statusCode).toBe(200);
     deanToken = loginResponse.body.token;
+    deanSessionToken = loginResponse.body.sessionToken;
+    expect(typeof deanSessionToken).toBe("string");
 
     const forbiddenResponse = await request(app)
       .get("/admin/overview")
@@ -420,6 +444,8 @@ describe("Teacher change request workflow", () => {
 
     expect(response.statusCode).toBe(200);
     teacherToken = response.body.token;
+    teacherSessionToken = response.body.sessionToken;
+    expect(typeof teacherSessionToken).toBe("string");
   });
 
   it("finds teacher schedule entry", async () => {

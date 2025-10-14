@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { changePassword } from "../api/auth";
+import { changePassword, logoutSession } from "../api/auth";
 import { useAuthStore } from "../store/authStore";
 import { Role } from "../types";
 
@@ -21,7 +21,7 @@ const resolveRedirectPath = (role: Role): string => {
 const ChangePasswordPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, token, setAuth, clearAuth } = useAuthStore();
+  const { user, token, setAuth, clearAuth, sessionToken } = useAuthStore();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -70,11 +70,16 @@ const ChangePasswordPage = () => {
 
     setIsSubmitting(true);
     try {
-      const { token: nextToken, user: nextUser } = await changePassword({
+      const {
+        token: nextToken,
+        user: nextUser,
+        sessionToken: nextSessionToken,
+        sessionExpiresAt: nextSessionExpires
+      } = await changePassword({
         currentPassword,
         newPassword
       });
-      setAuth(nextUser, nextToken);
+      setAuth(nextUser, nextToken, nextSessionToken, nextSessionExpires);
       setStatus("Пароль оновлено");
       setCurrentPassword("");
       setNewPassword("");
@@ -92,7 +97,14 @@ const ChangePasswordPage = () => {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (sessionToken) {
+      try {
+        await logoutSession(sessionToken);
+      } catch (err) {
+        // ignore logout errors, session will be cleared locally
+      }
+    }
     clearAuth();
     navigate("/", { replace: true });
   };
@@ -142,7 +154,7 @@ const ChangePasswordPage = () => {
             {isSubmitting ? "Оновлюємо…" : "Зберегти пароль"}
           </button>
         </form>
-        <button type="button" className="btn btn--ghost" onClick={handleLogout}>
+        <button type="button" className="btn btn--ghost" onClick={() => void handleLogout()}>
           Вийти з акаунта
         </button>
         {status && <p className="status-message">{status}</p>}

@@ -1,14 +1,151 @@
 import { Request, Response, Router } from "express";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { getDb } from "../db.js";
 import { AuthenticatedRequest, AuthenticatedUser } from "../types.js";
 import { authenticateToken } from "../middleware/auth.js";
 import { recordAuditLog } from "../utils/audit.js";
+import type { Database } from "sqlite";
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET ?? "supersecret";
 const TOKEN_EXPIRY = "2h";
+const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS ?? "30");
+const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
+
+type AnyRequest = Request<any, any, any, any>;
+
+const hashSessionToken = (token: string) =>
+  crypto.createHash("sha256").update(token).digest("hex");
+
+const generateSessionToken = () => {
+  const raw = crypto.randomBytes(48).toString("hex");
+  const hash = hashSessionToken(raw);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+  return { raw, hash, expiresAt };
+};
+
+const pruneExpiredSessions = async (db: Database) => {
+  await db.run(`DELETE FROM user_sessions WHERE expiresAt < ?`, new Date().toISOString());
+};
+
+const getClientIp = (req: AnyRequest) => {
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
+    return forwarded.split(",")[0]?.trim() ?? req.ip;
+  }
+  return Array.isArray(forwarded) && forwarded.length > 0
+    ? forwarded[0]?.trim() ?? req.ip
+    : req.ip;
+};
+
+const getSessionTokenFromHeader = (req: AnyRequest) => {
+  const header = req.header("x-session-token");
+  if (!header) {
+    return null;
+  }
+  const trimmed = header.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const createSession = async (
+  db: Database,
+  userId: number,
+  userAgent: string | undefined,
+  ipAddress: string | undefined
+) => {
+  await pruneExpiredSessions(db);
+  const token = generateSessionToken();
+  await db.run(
+    `INSERT INTO user_sessions (userId, tokenHash, expiresAt, userAgent, ipAddress) VALUES (?, ?, ?, ?, ?)`,
+    userId,
+    token.hash,
+    token.expiresAt,
+    userAgent ?? null,
+    ipAddress ?? null
+  );
+  return {
+    sessionToken: token.raw,
+    sessionExpiresAt: token.expiresAt
+  };
+};
+
+const rotateSession = async (
+  db: Database,
+  userId: number,
+  existingToken: string | null,
+  userAgent: string | undefined,
+  ipAddress: string | undefined
+) => {
+  await pruneExpiredSessions(db);
+  if (existingToken) {
+    const hash = hashSessionToken(existingToken);
+    const session = await db.get<{ id: number }>(
+      `SELECT id FROM user_sessions WHERE tokenHash = ? AND userId = ?`,
+      hash,
+      userId
+    );
+    if (session) {
+      const token = generateSessionToken();
+      const nowIso = new Date().toISOString();
+      await db.run(
+        `UPDATE user_sessions
+         SET tokenHash = ?, lastUsedAt = ?, expiresAt = ?, userAgent = ?, ipAddress = ?
+         WHERE id = ?`,
+        token.hash,
+        nowIso,
+        token.expiresAt,
+        userAgent ?? null,
+        ipAddress ?? null,
+        session.id
+      );
+      return {
+        sessionToken: token.raw,
+        sessionExpiresAt: token.expiresAt
+      };
+    }
+  }
+  return createSession(db, userId, userAgent, ipAddress);
+};
+
+const refreshSessionById = async (
+  db: Database,
+  sessionId: number,
+  userAgent: string | undefined,
+  ipAddress: string | undefined
+) => {
+  const token = generateSessionToken();
+  const nowIso = new Date().toISOString();
+  await db.run(
+    `UPDATE user_sessions
+     SET tokenHash = ?, lastUsedAt = ?, expiresAt = ?, userAgent = ?, ipAddress = ?
+     WHERE id = ?`,
+    token.hash,
+    nowIso,
+    token.expiresAt,
+    userAgent ?? null,
+    ipAddress ?? null,
+    sessionId
+  );
+  return {
+    sessionToken: token.raw,
+    sessionExpiresAt: token.expiresAt
+  };
+};
+
+const findSessionByToken = async (db: Database, sessionToken: string) => {
+  const hash = hashSessionToken(sessionToken);
+  return db.get<{ id: number; userId: number; expiresAt: string }>(
+    `SELECT id, userId, expiresAt FROM user_sessions WHERE tokenHash = ?`,
+    hash
+  );
+};
+
+const deleteSessionByToken = async (db: Database, sessionToken: string) => {
+  const hash = hashSessionToken(sessionToken);
+  await db.run(`DELETE FROM user_sessions WHERE tokenHash = ?`, hash);
+};
 
 interface RegisterBody {
   username: string;
@@ -28,6 +165,14 @@ interface ChangePasswordBody {
 interface ProfileUpdateBody {
   fullName?: string | null;
   groupId?: string | null;
+}
+
+interface RefreshBody {
+  sessionToken?: string;
+}
+
+interface LogoutBody {
+  sessionToken?: string;
 }
 
 const DEFAULT_REGISTER_ROLE = "student";
@@ -111,8 +256,16 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
     };
 
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const userAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
+    const clientIp = getClientIp(req);
+    const { sessionToken, sessionExpiresAt } = await createSession(
+      db,
+      user.id,
+      userAgent,
+      clientIp
+    );
 
-    return res.json({ token, user: payload });
+    return res.json({ token, user: payload, sessionToken, sessionExpiresAt });
   } catch (error) {
     console.error("Login error", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -171,14 +324,105 @@ router.post(
       };
 
       const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+      const userAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
+      const clientIp = getClientIp(req);
+      const headerSessionToken = getSessionTokenFromHeader(req);
+      const { sessionToken, sessionExpiresAt } = await rotateSession(
+        db,
+        existing.id,
+        headerSessionToken,
+        userAgent,
+        clientIp
+      );
 
       await recordAuditLog(db, req.user, "change_password", "user", existing.id);
 
-      return res.json({ token, user: payload });
+      return res.json({ token, user: payload, sessionToken, sessionExpiresAt });
     } catch (error) {
       console.error("Change password error", error);
       return res.status(500).json({ message: "Внутрішня помилка сервера" });
     }
+  }
+);
+
+router.post(
+  "/refresh",
+  async (req: Request<unknown, unknown, RefreshBody>, res: Response) => {
+    const sessionToken = req.body?.sessionToken?.trim();
+    if (!sessionToken) {
+      return res.status(400).json({ message: "Некоректний токен сесії" });
+    }
+
+    try {
+      const db = await getDb();
+      await pruneExpiredSessions(db);
+      const session = await findSessionByToken(db, sessionToken);
+
+      if (!session) {
+        return res.status(401).json({ message: "Сесію не знайдено" });
+      }
+
+      const expiresAt = Date.parse(session.expiresAt);
+      if (Number.isNaN(expiresAt) || expiresAt <= Date.now()) {
+        await db.run(`DELETE FROM user_sessions WHERE id = ?`, session.id);
+        return res.status(401).json({ message: "Сесію завершено" });
+      }
+
+      const user = await db.get(
+        `SELECT id, username, role, groupId, fullName, mustChangePassword FROM users WHERE id = ?`,
+        session.userId
+      );
+
+      if (!user) {
+        await db.run(`DELETE FROM user_sessions WHERE id = ?`, session.id);
+        return res.status(401).json({ message: "Користувача не знайдено" });
+      }
+
+      const payload: AuthenticatedUser = {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        groupId: user.groupId,
+        fullName: user.fullName ?? null,
+        mustChangePassword: Boolean(user.mustChangePassword)
+      };
+
+      const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+      const userAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined;
+      const clientIp = getClientIp(req);
+      const { sessionToken: nextSessionToken, sessionExpiresAt } = await refreshSessionById(
+        db,
+        session.id,
+        userAgent,
+        clientIp
+      );
+
+      return res.json({ token, user: payload, sessionToken: nextSessionToken, sessionExpiresAt });
+    } catch (error) {
+      console.error("Refresh session error", error);
+      return res.status(500).json({ message: "Внутрішня помилка сервера" });
+    }
+  }
+);
+
+router.post(
+  "/logout",
+  async (req: Request<unknown, unknown, LogoutBody>, res: Response) => {
+    const sessionToken = req.body?.sessionToken?.trim();
+
+    if (!sessionToken) {
+      return res.status(204).send();
+    }
+
+    try {
+      const db = await getDb();
+      await deleteSessionByToken(db, sessionToken);
+    } catch (error) {
+      console.error("Logout error", error);
+      return res.status(500).json({ message: "Внутрішня помилка сервера" });
+    }
+
+    return res.status(204).send();
   }
 );
 

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchGroups } from "../api/meta";
 import { fetchSchedule } from "../api/schedule";
-import { updateProfile } from "../api/auth";
+import { updateProfile, logoutSession } from "../api/auth";
 import { useAuthStore } from "../store/authStore";
 import {
   LESSON_TYPE_LABEL,
@@ -60,6 +60,7 @@ const StudentSchedulePage = () => {
   const user = useAuthStore((state) => state.user);
   const setUser = useAuthStore((state) => state.setUser);
   const clearAuth = useAuthStore((state) => state.clearAuth);
+  const sessionToken = useAuthStore((state) => state.sessionToken);
 
   const [groups, setGroups] = useState<AcademicGroup[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<string>(user?.groupId ?? "");
@@ -302,7 +303,14 @@ const StudentSchedulePage = () => {
     await loadSchedule(user.groupId);
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    if (sessionToken) {
+      try {
+        await logoutSession(sessionToken);
+      } catch (err) {
+        // ignore errors during logout, local state still resets
+      }
+    }
     clearAuth();
     navigate("/", { replace: true });
   };
@@ -430,6 +438,20 @@ const StudentSchedulePage = () => {
               <p>
                 Поточна група: <strong>{user?.groupId ?? "не обрано"}</strong>
               </p>
+              <div className="student-group-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedGroup(user?.groupId ?? "");
+                    setIsEditingGroup(true);
+                  }}
+                >
+                  Змінити групу
+                </button>
+                <button type="button" className="secondary" onClick={() => void handleSignOut()}>
+                  Вийти
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -482,26 +504,6 @@ const StudentSchedulePage = () => {
                       ))}
                     </select>
                   </label>
-                  <div className="student-schedule-footer" style={{ marginTop: 24, display: "flex", flexDirection: "column", gap: 16 }}>
-                    {!isEditingGroup && (
-                      <button
-                        type="button"
-                        className="btn btn--ghost"
-                        onClick={() => {
-                          setSelectedGroup(user?.groupId ?? "");
-                          setIsEditingGroup(true);
-                        }}
-                      >
-                        Змінити групу
-                      </button>
-                    )}
-                    <button type="button" className="btn btn--ghost" onClick={handleSignOut}>
-                      Вийти
-                    </button>
-                  </div>
-                </div>
-                <div className="student-controls__group">
-                  {/* Student-facing stream control removed per UX change; streams are managed by деканат/editor */}
                 </div>
                 {viewMode === "day" && (
                   <div className="student-controls__group">
@@ -544,7 +546,9 @@ const StudentSchedulePage = () => {
                             <article key={key} className="student-lesson">
                               <header className="student-lesson__header">
                                 <div className="student-lesson__time">{entry.timeSlot}</div>
-                                <div className="student-lesson__title">{entry.subject}</div>
+                                {!hasSubgroups && (
+                                  <div className="student-lesson__title">{entry.subject}</div>
+                                )}
                               </header>
                               {hasSubgroups ? (
                                 renderSubgroups(entry.subgroups)

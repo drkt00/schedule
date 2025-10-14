@@ -20,6 +20,7 @@ import {
   type TimeSlot,
   type WeekVariant
 } from "../types";
+import { logoutSession } from "../api/auth";
 
 interface TeacherLesson {
   id: string;
@@ -157,7 +158,7 @@ const getSubgroupLessonType = (request: ScheduleChangeRequest): LessonType => {
 
 const TeacherSchedulePage = () => {
   const navigate = useNavigate();
-  const { user, clearAuth } = useAuthStore();
+  const { user, clearAuth, sessionToken } = useAuthStore();
   const [entries, setEntries] = useState<ScheduleEntry[]>([]);
   const [changeRequests, setChangeRequests] = useState<ScheduleChangeRequest[]>([]);
   const [loading, setLoading] = useState(false);
@@ -313,7 +314,14 @@ const TeacherSchedulePage = () => {
   const selectedDayLabel = DAY_OPTIONS.find((day) => day.value === selectedDay)?.label ?? "";
   const selectedDayShort = DAY_OPTIONS.find((day) => day.value === selectedDay)?.short ?? "";
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    if (sessionToken) {
+      try {
+        await logoutSession(sessionToken);
+      } catch (err) {
+        // ignore failures during logout
+      }
+    }
     clearAuth();
     navigate("/", { replace: true });
   };
@@ -365,6 +373,11 @@ const TeacherSchedulePage = () => {
 
     const trimmedClassroom = requestForm.classroom.trim();
     const trimmedNote = requestForm.note.trim();
+
+    if (requestIsRemoval && !trimmedNote) {
+      setRequestError("Додайте коментар, щоб пояснити причину зняття пари.");
+      return;
+    }
 
     const changes: CreateChangeRequestPayload["changes"] = {};
 
@@ -500,7 +513,7 @@ const TeacherSchedulePage = () => {
           <button className="btn btn--secondary" onClick={handleRefresh} disabled={loading || requestsLoading}>
             Оновити
           </button>
-          <button className="btn btn--ghost" onClick={handleSignOut}>
+          <button className="btn btn--ghost" onClick={() => void handleSignOut()}>
             Вийти
           </button>
         </div>
@@ -711,84 +724,87 @@ const TeacherSchedulePage = () => {
       {requestModalOpen && requestLesson && (
         <div className="modal-overlay" role="dialog" aria-modal="true">
           <div className="modal">
-            <h2>Запропонувати зміну</h2>
+            <h2>{requestIsRemoval ? "Запит на зняття пари" : "Запропонувати зміну"}</h2>
             <p className="modal-subtitle">
               {requestLesson.subject} — {requestLesson.groupId}
               {requestLesson.subgroupName ? ` (${requestLesson.subgroupName})` : ""}
             </p>
             <form className="modal-form" onSubmit={handleSubmitRequest}>
+              {!requestIsRemoval && (
+                <>
+                  <label>
+                    Аудиторія
+                    <input
+                      type="text"
+                      value={requestForm.classroom}
+                      onChange={(event) => handleRequestChange("classroom", event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    День
+                    <select
+                      value={requestForm.dayOfWeek}
+                      onChange={(event) => handleRequestChange("dayOfWeek", Number(event.target.value))}
+                    >
+                      {DAY_OPTIONS.map((day) => (
+                        <option key={day.value} value={day.value}>
+                          {day.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Пара
+                    <select
+                      value={requestForm.timeSlot}
+                      onChange={(event) => handleRequestChange("timeSlot", event.target.value as TimeSlot)}
+                    >
+                      {TIME_SLOTS.map((slot) => (
+                        <option key={slot} value={slot}>
+                          {slot}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Тиждень
+                    <select
+                      value={requestForm.weekType}
+                      onChange={(event) => handleRequestChange("weekType", event.target.value as WeekVariant)}
+                    >
+                      {WEEK_VARIANTS.map((variant) => (
+                        <option key={variant} value={variant}>
+                          {WEEK_VARIANT_LABEL[variant]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Тип заняття
+                    <select
+                      value={requestForm.lessonType}
+                      onChange={(event) => handleRequestChange("lessonType", event.target.value as LessonType)}
+                    >
+                      {LESSON_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {LESSON_TYPE_LABEL[type]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               <label>
-                Аудиторія
-                <input
-                  type="text"
-                  value={requestForm.classroom}
-                  onChange={(event) => handleRequestChange("classroom", event.target.value)}
-                />
-              </label>
-              <label>
-                День
-                <select
-                  value={requestForm.dayOfWeek}
-                  onChange={(event) => handleRequestChange("dayOfWeek", Number(event.target.value))}
-                >
-                  {DAY_OPTIONS.map((day) => (
-                    <option key={day.value} value={day.value}>
-                      {day.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Пара
-                <select
-                  value={requestForm.timeSlot}
-                  onChange={(event) => handleRequestChange("timeSlot", event.target.value as TimeSlot)}
-                >
-                  {TIME_SLOTS.map((slot) => (
-                    <option key={slot} value={slot}>
-                      {slot}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Тиждень
-                <select
-                  value={requestForm.weekType}
-                  onChange={(event) => handleRequestChange("weekType", event.target.value as WeekVariant)}
-                >
-                  {WEEK_VARIANTS.map((variant) => (
-                    <option key={variant} value={variant}>
-                      {WEEK_VARIANT_LABEL[variant]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Тип заняття
-                <select
-                  value={requestForm.lessonType}
-                  onChange={(event) => handleRequestChange("lessonType", event.target.value as LessonType)}
-                >
-                  {LESSON_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {LESSON_TYPE_LABEL[type]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Коментар для деканату
+                {requestIsRemoval ? "Коментар щодо зняття" : "Коментар для деканату"}
                 <textarea
                   value={requestForm.note}
                   onChange={(event) => handleRequestChange("note", event.target.value)}
-                  rows={3}
-                  placeholder="Опишіть причину змін"
+                  rows={requestIsRemoval ? 5 : 3}
+                  placeholder={requestIsRemoval ? "Опишіть, чому потрібно зняти пару" : "Опишіть причину змін"}
                 />
               </label>
-              {/* Потік удалено с UI: деканат визначає потоки при обробці */}
               {requestIsRemoval && (
-                <p className="form-hint">Цей запит призначено для зняття пари.</p>
+                <p className="form-hint">Цей запит надійде до деканату без запропонованих змін, лише з вашим коментарем.</p>
               )}
               {requestError && <p className="error-message">{requestError}</p>}
               <div className="modal-actions">

@@ -25,9 +25,10 @@ import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
 import { fetchGroups } from "../api/meta";
 import AppLogo from "../components/AppLogo";
+import { logoutSession } from "../api/auth";
 
 const ScheduleEditorPage = () => {
-  const { user, clearAuth } = useAuthStore();
+  const { user, clearAuth, sessionToken } = useAuthStore();
   const hasAdminAccess = isAdmin(user?.role);
   const hasDeanAccess = isDean(user?.role);
   const navigate = useNavigate();
@@ -201,7 +202,7 @@ const ScheduleEditorPage = () => {
       setError(null);
       setFormError(null);
       setConflicts(null);
-      handleCloseForm();
+  handleCloseForm();
     } catch (err: unknown) {
       const { message, status, conflicts: conflictList } = parseApiError(
         err,
@@ -214,6 +215,18 @@ const ScheduleEditorPage = () => {
       }
       setFormError(message);
     }
+  };
+
+  const handleSignOut = async () => {
+    if (sessionToken) {
+      try {
+        await logoutSession(sessionToken);
+      } catch (err) {
+        // ignore logout failures, local state will be cleared below
+      }
+    }
+    clearAuth();
+    navigate("/");
   };
 
   return (
@@ -235,10 +248,7 @@ const ScheduleEditorPage = () => {
           )}
           <button
             className="btn btn--ghost"
-            onClick={() => {
-              clearAuth();
-              navigate("/");
-            }}
+            onClick={() => void handleSignOut()}
           >
             Вийти
           </button>

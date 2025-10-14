@@ -32,7 +32,7 @@ const LoginScreen = ({ navigation }: LoginScreenProps) => {
     setLoading(true);
     try {
       const data = await loginUser({ username: username.trim(), password });
-      setAuth(data.user, data.token);
+      setAuth(data.user, data.token, data.sessionToken, data.sessionExpiresAt);
     } catch (error) {
       Alert.alert("Помилка", "Не вдалося увійти. Перевірте логін та пароль.");
     } finally {

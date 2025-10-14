@@ -147,6 +147,22 @@ export async function getDb() {
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_createdAt ON audit_logs (createdAt DESC);`);
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs (entityType, entityId);`);
 
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS user_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        userId INTEGER NOT NULL,
+        tokenHash TEXT NOT NULL UNIQUE,
+        createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        lastUsedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expiresAt TEXT NOT NULL,
+        userAgent TEXT,
+        ipAddress TEXT,
+        FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
+      );
+    `);
+    await db.exec(`CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (userId);`);
+    await db.exec(`CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expiresAt);`);
+
   }
   return dbInstance;
 }

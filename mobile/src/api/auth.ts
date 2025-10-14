@@ -21,3 +21,7 @@ export const updateProfile = async (payload: ProfileUpdatePayload) => {
   const { data } = await api.patch<User>('/auth/profile', payload);
   return data;
 };
+
+export const logoutSession = async (sessionToken: string) => {
+  await api.post("/auth/logout", { sessionToken });
+};

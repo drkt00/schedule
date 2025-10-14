@@ -52,6 +52,8 @@ export interface User {
 export interface AuthResponse {
   token: string;
   user: User;
+  sessionToken: string;
+  sessionExpiresAt: string;
 }
 
 export interface LoginRequest {

@@ -10,7 +10,7 @@ import {
   View
 } from "react-native";
 import { fetchGroups } from "@/api/meta";
-import { updateProfile } from "@/api/auth";
+import { updateProfile, logoutSession } from "@/api/auth";
 import { useAuthStore, type AuthState } from "@/store/authStore";
 import type { AcademicGroup, User } from "@/types";
 
@@ -18,6 +18,7 @@ const ProfileScreen = () => {
   const user = useAuthStore((state: AuthState) => state.user);
   const setUser = useAuthStore((state: AuthState) => state.setUser);
   const clearAuth = useAuthStore((state: AuthState) => state.clearAuth);
+  const sessionToken = useAuthStore((state: AuthState) => state.sessionToken);
 
   const [fullName, setFullName] = useState(user?.fullName ?? "");
   const [groupId, setGroupId] = useState(user?.groupId ?? "");
@@ -121,7 +122,19 @@ const ProfileScreen = () => {
         <Text style={styles.saveButtonLabel}>{saving ? "Збереження…" : "Зберегти"}</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={styles.logoutButton} onPress={clearAuth}>
+      <TouchableOpacity
+        style={styles.logoutButton}
+        onPress={async () => {
+          if (sessionToken) {
+            try {
+              await logoutSession(sessionToken);
+            } catch (error) {
+              // ignore network issues during logout
+            }
+          }
+          clearAuth();
+        }}
+      >
         <Text style={styles.logoutLabel}>Вийти з акаунта</Text>
       </TouchableOpacity>
     </ScrollView>

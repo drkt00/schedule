@@ -10,9 +10,11 @@ const normalizeUser = (user: User): User => ({
 interface AuthState {
   user: User | null;
   token: string | null;
+  sessionToken: string | null;
+  sessionExpiresAt: string | null;
   // when true, frontend should prompt teacher to fill full name
   shouldPromptFullName: boolean;
-  setAuth: (user: User, token: string) => void;
+  setAuth: (user: User, token: string, sessionToken: string, sessionExpiresAt: string) => void;
   setUser: (user: User) => void;
   clearAuth: () => void;
 }
@@ -25,17 +27,23 @@ const authStoreCreator: StateCreator<AuthState, AuthPersist> = (
 ) => ({
   user: null,
   token: null,
+  sessionToken: null,
+  sessionExpiresAt: null,
   shouldPromptFullName: false,
-  setAuth: (user, token) =>
+  setAuth: (user, token, sessionToken, sessionExpiresAt) =>
     set({
       user: normalizeUser(user),
       token,
+      sessionToken,
+      sessionExpiresAt,
       shouldPromptFullName: user.role === "teacher" && !user.fullName
     }),
   setUser: (user) =>
     set((state) => ({
       user: normalizeUser(user),
       token: state.token,
+      sessionToken: state.sessionToken,
+      sessionExpiresAt: state.sessionExpiresAt,
       // if user now has fullName, clear prompt; otherwise detect role change to teacher
       shouldPromptFullName: user.fullName
         ? false
@@ -44,7 +52,14 @@ const authStoreCreator: StateCreator<AuthState, AuthPersist> = (
         ? true
     : state.shouldPromptFullName
     })),
-  clearAuth: () => set({ user: null, token: null, shouldPromptFullName: false })
+  clearAuth: () =>
+    set({
+      user: null,
+      token: null,
+      sessionToken: null,
+      sessionExpiresAt: null,
+      shouldPromptFullName: false
+    })
 });
 
 export const useAuthStore = create<AuthState>()(

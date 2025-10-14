@@ -46,11 +46,14 @@ export interface User {
   role: Role;
   groupId: string | null;
   fullName: string | null;
+  mustChangePassword: boolean;
 }
 
 export interface AuthResponse {
   token: string;
   user: User;
+  sessionToken: string;
+  sessionExpiresAt: string;
 }
 
 export interface LoginRequest {

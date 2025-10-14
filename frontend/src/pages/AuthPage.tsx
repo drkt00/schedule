@@ -61,11 +61,11 @@ const AuthPage = () => {
 
     try {
       if (mode === "login") {
-        const { token, user } = await loginUser({
+        const { token, user, sessionToken, sessionExpiresAt } = await loginUser({
           username: formState.username,
           password: formState.password
         });
-        setAuth(user, token);
+        setAuth(user, token, sessionToken, sessionExpiresAt);
         if (user.mustChangePassword) {
           setStatus("Потрібно встановити новий пароль. Перенаправляємо...");
           navigate("/change-password", { replace: true });

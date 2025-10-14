@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useDrag, type DragSourceMonitor } from "react-dnd";
 import type { ScheduleEntry } from "../types";
 import { LESSON_TYPE_LABEL, WEEK_VARIANT_LABEL } from "../types";
@@ -10,6 +11,7 @@ interface ScheduleCardProps {
 }
 
 const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [{ isDragging }, dragRef] = useDrag<{ id: number }, void, { isDragging: boolean }>(
     () => ({
       type: DND_TYPE,
@@ -20,6 +22,10 @@ const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
     }),
     [entry.id]
   );
+
+  useEffect(() => {
+    setConfirmingDelete(false);
+  }, [entry.id]);
 
   const hasSubgroups = Boolean(entry.subgroups && entry.subgroups.length > 0);
 
@@ -77,9 +83,26 @@ const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
       )}
       <div className="schedule-card__actions">
         <button className="btn btn--primary" onClick={() => onEdit(entry)}>Редагувати</button>
-        <button className="btn btn--danger-strong" onClick={() => onDelete(entry.id)}>
-          Видалити
-        </button>
+        {confirmingDelete ? (
+          <div className="schedule-card__confirm">
+            <button
+              className="btn btn--danger-strong"
+              onClick={() => {
+                onDelete(entry.id);
+                setConfirmingDelete(false);
+              }}
+            >
+              Підтвердити
+            </button>
+            <button className="btn btn--ghost" onClick={() => setConfirmingDelete(false)}>
+              Скасувати
+            </button>
+          </div>
+        ) : (
+          <button className="btn btn--danger-strong" onClick={() => setConfirmingDelete(true)}>
+            Видалити
+          </button>
+        )}
       </div>
     </div>
   );

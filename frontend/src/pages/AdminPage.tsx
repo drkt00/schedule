@@ -41,6 +41,7 @@ import {
   type Role
 } from "../types";
 import { useAuthStore, isAdmin } from "../store/authStore";
+import { logoutSession } from "../api/auth";
 
 const TABS = [
   { key: "subjects", label: "Предмети" },
@@ -151,7 +152,7 @@ const CHANGE_STATUS_LABEL: Record<ChangeRequestStatus, string> = {
 
 const AdminPage = () => {
   const navigate = useNavigate();
-  const { user, clearAuth } = useAuthStore();
+  const { user, clearAuth, sessionToken } = useAuthStore();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [activeTab, setActiveTab] = useState<TabKey>("subjects");
@@ -197,6 +198,18 @@ const AdminPage = () => {
     student: { ...DEFAULT_CREATE_USER_FORM },
     dean: { ...DEFAULT_CREATE_USER_FORM }
   });
+
+  const handleSignOut = async () => {
+    if (sessionToken) {
+      try {
+        await logoutSession(sessionToken);
+      } catch (err) {
+        // ignore network or server errors during logout
+      }
+    }
+    clearAuth();
+    navigate("/");
+  };
 
   const [searchQueries, setSearchQueries] = useState<Record<TabKey, string>>({
     subjects: "",
@@ -1790,10 +1803,7 @@ const AdminPage = () => {
           </button>
           <button
             type="button"
-            onClick={() => {
-              clearAuth();
-              navigate("/");
-            }}
+            onClick={() => void handleSignOut()}
           >
             Вийти
           </button>

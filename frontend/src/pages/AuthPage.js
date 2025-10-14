@@ -46,11 +46,11 @@ const AuthPage = () => {
         setIsSubmitting(true);
         try {
             if (mode === "login") {
-                const { token, user } = await loginUser({
+                const { token, user, sessionToken, sessionExpiresAt } = await loginUser({
                     username: formState.username,
                     password: formState.password
                 });
-                setAuth(user, token);
+                setAuth(user, token, sessionToken, sessionExpiresAt);
                 const destination = resolveRedirectPath(user.role);
                 if (destination) {
                     setStatus("Вхід успішний. Перенаправляю...");

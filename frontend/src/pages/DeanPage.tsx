@@ -15,6 +15,7 @@ import {
 import { useAuthStore } from "../store/authStore";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
+import { logoutSession } from "../api/auth";
 
 const DAY_LABELS = [
   "Понеділок",
@@ -48,7 +49,7 @@ interface ActionModalState {
 
 const DeanPage = () => {
   const navigate = useNavigate();
-  const { user, clearAuth } = useAuthStore();
+  const { user, clearAuth, sessionToken } = useAuthStore();
 
   const [changeRequests, setChangeRequests] = useState<ScheduleChangeRequest[]>([]);
   const [statusFilter, setStatusFilter] = useState<ChangeRequestStatus | "all">("pending");
@@ -163,7 +164,14 @@ const DeanPage = () => {
     }
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    if (sessionToken) {
+      try {
+        await logoutSession(sessionToken);
+      } catch (err) {
+        // ignore, local logout still proceeds
+      }
+    }
     clearAuth();
     navigate("/", { replace: true });
   };
@@ -179,7 +187,7 @@ const DeanPage = () => {
         </div>
         <div className="editor-header__actions">
           <button onClick={() => navigate("/editor")}>Редактор розкладу</button>
-          <button className="secondary" onClick={handleSignOut}>
+          <button className="secondary" onClick={() => void handleSignOut()}>
             Вийти
           </button>
         </div>
