@@ -55,6 +55,7 @@ interface ScheduleFormProps {
   showDateInput?: boolean;
   onRequestCopyMode?: () => void;
   onRequestEditMode?: () => void;
+  lockDayVariant?: boolean;
 }
 
 const dayOptions = [
@@ -159,7 +160,8 @@ const ScheduleForm = ({
   suggestedDate,
   showDateInput,
   onRequestCopyMode,
-  onRequestEditMode
+  onRequestEditMode,
+  lockDayVariant
 }: ScheduleFormProps) => {
   const resolvedAllGroups = allGroups ?? [];
   const resolvedIntent = intent ?? (initialData ? "edit" : "create");
@@ -186,6 +188,8 @@ const ScheduleForm = ({
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [dateError, setDateError] = useState<string | null>(null);
   const showDateField = showDateInput !== undefined ? showDateInput : resolvedIntent !== "create";
+  const isDayVariantLocked = lockDayVariant ?? false;
+  const shouldHideDayVariantControls = isDayVariantLocked && showDateField;
   const groupListId = `${useId()}-groups`;
   const subjectListId = `${useId()}-subjects`;
   const teacherListId = `${useId()}-teachers`;
@@ -1264,21 +1268,55 @@ const ScheduleForm = ({
             </label>
           )}
 
-          <label>
-            День тижня
-            <select
-              value={formState.dayOfWeek}
-              onChange={(event) =>
-                setFormState({ ...formState, dayOfWeek: Number(event.target.value) })
-              }
-            >
-              {dayOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {shouldHideDayVariantControls ? (
+            <div className="form-chip-group" role="status" aria-live="polite">
+              {selectedDate ? (
+                <>
+                  <span className="form-chip">
+                    {dayOptions.find((option) => option.value === formState.dayOfWeek)?.label ?? "Невідомий день"}
+                  </span>
+                  <span className="form-chip">
+                    {WEEK_VARIANT_LABEL[formState.weekType]}
+                  </span>
+                </>
+              ) : (
+                <span className="form-chip form-chip--muted">Оберіть дату, щоб визначити день</span>
+              )}
+            </div>
+          ) : (
+            <>
+              <label>
+                День тижня
+                <select
+                  value={formState.dayOfWeek}
+                  onChange={(event) =>
+                    setFormState({ ...formState, dayOfWeek: Number(event.target.value) })
+                  }
+                >
+                  {dayOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Тип тижня
+                <select
+                  value={formState.weekType}
+                  onChange={(event) =>
+                    setFormState({ ...formState, weekType: event.target.value as WeekVariant })
+                  }
+                >
+                  {weekVariantOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <label>
             Часовий слот
             <select
@@ -1288,21 +1326,6 @@ const ScheduleForm = ({
               }
             >
               {timeSlotOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Тип тижня
-            <select
-              value={formState.weekType}
-              onChange={(event) =>
-                setFormState({ ...formState, weekType: event.target.value as WeekVariant })
-              }
-            >
-              {weekVariantOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>

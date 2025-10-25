@@ -659,6 +659,7 @@ const ScheduleEditorPage = () => {
         suggestedDate={formIntent === "create" && showDateField ? viewDate || undefined : undefined}
         onRequestCopyMode={handleConvertToCopyMode}
         onRequestEditMode={handleReturnToEditMode}
+        lockDayVariant={formIntent === "create" && showDateField}
       />
     </div>
   );
