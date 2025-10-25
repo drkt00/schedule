@@ -10,6 +10,7 @@ let app: Awaited<ReturnType<typeof createApp>>;
 let adminToken = "";
 let adminSessionToken = "";
 let scheduleId: number;
+let copiedEntryId = 0;
 let studentId = 0;
 let adminSubjectId = 0;
 let adminGroupId = 0;
@@ -160,6 +161,72 @@ describe("Auth and schedule flow", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body).toMatchObject({ subject: "Архітектура", teacherId: "t2" });
+  });
+
+  it("copies a week's schedule into another variant", async () => {
+    const response = await request(app)
+      .post("/schedule/copy-week")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        groupId: "CS-101",
+        sourceWeekType: "variant2",
+        targetWeekType: "variant1"
+      });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toMatchObject({ inserted: expect.any(Number), removed: expect.any(Number) });
+    expect(response.body.inserted).toBeGreaterThan(0);
+    expect(Array.isArray(response.body.entries)).toBe(true);
+
+    const copied = response.body.entries.find(
+      (entry: any) => entry.groupId === "CS-101" && entry.weekType === "variant1" && entry.subject === "Архітектура"
+    );
+
+    expect(copied).toBeTruthy();
+    expect(copied.teacherId).toBe("t2");
+    copiedEntryId = copied.id;
+  });
+
+  it("returns teacher suggestion based on previous schedule", async () => {
+    const response = await request(app)
+      .get("/schedule/suggestions/teacher")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .query({ groupId: "CS-101", subject: "Архітектура" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toMatchObject({ teacherId: "t2", occurrences: expect.any(Number) });
+    expect(response.body.occurrences).toBeGreaterThanOrEqual(1);
+  });
+
+  it("returns entry suggestion for new lessons", async () => {
+    const response = await request(app)
+      .get("/schedule/suggestions/entry")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .query({
+        groupId: "CS-101",
+        weekType: "variant1",
+        dayOfWeek: 2,
+        timeSlot: "12:40-14:00"
+      });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toMatchObject({
+      groupId: "CS-101",
+      subject: "Архітектура",
+      teacherId: "t2",
+      classroom: "202"
+    });
+  });
+
+  it("cleans up copied schedule entry", async () => {
+    expect(copiedEntryId).toBeGreaterThan(0);
+
+    const response = await request(app)
+      .delete(`/schedule/${copiedEntryId}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(response.statusCode).toBe(204);
+    copiedEntryId = 0;
   });
 
   it("creates subgroups for all following variants", async () => {

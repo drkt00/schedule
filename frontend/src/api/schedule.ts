@@ -2,12 +2,17 @@ import api from "./client";
 import type {
   ChangeRequestActionPayload,
   ChangeRequestStatus,
+  CopyWeekRequest,
+  CopyWeekResponse,
   CreateChangeRequestPayload,
   GroupSubgroupDefinition,
   ScheduleApplyMode,
   ScheduleChangeRequest,
   ScheduleEntry,
-  SchedulePayload
+  SchedulePayload,
+  TeacherSuggestion,
+  TimeSlot,
+  WeekVariant
 } from "../types";
 
 export const fetchSchedule = async (groupId?: string) => {
@@ -47,9 +52,36 @@ export const deleteScheduleEntry = async (id: number) => {
   await api.delete(`/schedule/${id}`);
 };
 
+export const copyScheduleWeek = async (payload: CopyWeekRequest) => {
+  const { data } = await api.post<CopyWeekResponse>("/schedule/copy-week", payload);
+  return data;
+};
+
 export const fetchGroupSubgroups = async (groupId: string) => {
   const { data } = await api.get<GroupSubgroupDefinition[]>(
     `/schedule/groups/${encodeURIComponent(groupId)}/subgroups`
+  );
+  return data;
+};
+
+export const fetchTeacherSuggestion = async (groupId: string, subject: string) => {
+  const params = { groupId, subject };
+  const { data } = await api.get<TeacherSuggestion | null>(
+    "/schedule/suggestions/teacher",
+    { params }
+  );
+  return data;
+};
+
+export const fetchEntrySuggestion = async (params: {
+  groupId: string;
+  weekType: WeekVariant;
+  dayOfWeek: number;
+  timeSlot: TimeSlot;
+}) => {
+  const { data } = await api.get<ScheduleEntry | null>(
+    "/schedule/suggestions/entry",
+    { params }
   );
   return data;
 };

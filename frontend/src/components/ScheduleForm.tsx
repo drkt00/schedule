@@ -3,6 +3,7 @@ import type {
   AcademicGroup,
   GroupSubgroupDefinition,
   LessonType,
+  TeacherSuggestion,
   ScheduleApplyMode,
   ScheduleConflict,
   ScheduleEntry,
@@ -20,9 +21,20 @@ import {
   WEEK_VARIANT_LABEL,
   WEEK_VARIANTS
 } from "../types";
-import { fetchGroupSubgroups } from "../api/schedule";
+import {
+  fetchEntrySuggestion,
+  fetchGroupSubgroups,
+  fetchTeacherSuggestion
+} from "../api/schedule";
 import { fetchGroups, fetchSubjects, searchTeachers } from "../api/meta";
 import { describeScheduleConflict } from "../utils/conflicts";
+import {
+  findNextMatchingDate,
+  getScheduleDayIndex,
+  getWeekVariantForDate,
+  parseDateInputValue,
+  toDateInputValue
+} from "../utils/dateHelpers";
 
 interface ScheduleFormProps {
   isOpen: boolean;
@@ -37,6 +49,12 @@ interface ScheduleFormProps {
   conflicts?: ScheduleConflict[] | null;
   allGroups?: AcademicGroup[];
   currentUserRole?: string | null;
+  intent?: "create" | "edit" | "copy";
+  submitAsNew?: boolean;
+  suggestedDate?: string;
+  showDateInput?: boolean;
+  onRequestCopyMode?: () => void;
+  onRequestEditMode?: () => void;
 }
 
 const dayOptions = [
@@ -63,6 +81,8 @@ const lessonTypeOptions = LESSON_TYPES.map((value) => ({
 }));
 
 const TEACHER_THROTTLE_MS = 400;
+
+const isBlank = (value: string | null | undefined): boolean => !value || value.trim().length === 0;
 
 const defaultState: SchedulePayload = {
   groupId: "",
@@ -131,19 +151,41 @@ const ScheduleForm = ({
   onSubmit,
   initialData,
   errorMessage,
-  conflicts
+  conflicts,
+  allGroups,
+  currentUserRole,
+  intent,
+  submitAsNew,
+  suggestedDate,
+  showDateInput,
+  onRequestCopyMode,
+  onRequestEditMode
 }: ScheduleFormProps) => {
+  const resolvedAllGroups = allGroups ?? [];
+  const resolvedIntent = intent ?? (initialData ? "edit" : "create");
+  const shouldSubmitAsNew = submitAsNew ?? resolvedIntent !== "edit";
+  const modalTitle =
+    resolvedIntent === "edit"
+      ? "Редагувати пару"
+      : resolvedIntent === "copy"
+      ? "Копіювати пару"
+      : "Нова пара";
+  const actionVerb = resolvedIntent === "edit" ? "Зберегти" : "Створити";
+  const submittingLabel = resolvedIntent === "edit" ? "Зберігаю..." : "Створюю...";
   const [formState, setFormState] = useState<SchedulePayload>({ ...defaultState });
   const [isSplit, setIsSplit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [subgroupOptions, setSubgroupOptions] = useState<GroupSubgroupDefinition[]>([]);
   const [isLoadingSubgroups, setIsLoadingSubgroups] = useState(false);
   const [subgroupError, setSubgroupError] = useState<string | null>(null);
-  const [groupOptions, setGroupOptions] = useState<AcademicGroup[]>([]);
+  const [groupOptions, setGroupOptions] = useState<AcademicGroup[]>(resolvedAllGroups);
   const [allowOverlap, setAllowOverlap] = useState<boolean>(false);
   const [isStreamLecture, setIsStreamLecture] = useState<boolean>(false);
   const [subjectOptions, setSubjectOptions] = useState<Subject[]>([]);
   const [teacherOptions, setTeacherOptions] = useState<TeacherSummary[]>([]);
+  const [selectedDate, setSelectedDate] = useState<string>("");
+  const [dateError, setDateError] = useState<string | null>(null);
+  const showDateField = showDateInput !== undefined ? showDateInput : resolvedIntent !== "create";
   const groupListId = `${useId()}-groups`;
   const subjectListId = `${useId()}-subjects`;
   const teacherListId = `${useId()}-teachers`;
@@ -154,6 +196,34 @@ const ScheduleForm = ({
   }>({ timeoutId: null, lastCall: 0, pending: null });
   const lastTeacherQueryRef = useRef<string>("");
   const teacherValueRef = useRef(formState.teacherId);
+  const teacherSuggestionCacheRef = useRef<Map<string, TeacherSuggestion | null>>(new Map());
+  const entrySuggestionAppliedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (resolvedAllGroups.length === 0) {
+      return;
+    }
+
+    setGroupOptions((prev) => {
+      if (prev.length === 0) {
+        return resolvedAllGroups;
+      }
+
+      const map = new Map<string, AcademicGroup>();
+      [...prev, ...resolvedAllGroups].forEach((group) => {
+        map.set(group.code, group);
+      });
+      return Array.from(map.values());
+    });
+  }, [resolvedAllGroups]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      teacherSuggestionCacheRef.current.clear();
+      entrySuggestionAppliedRef.current.clear();
+      setSelectedDate("");
+      setDateError(null);
+    }
+  }, [isOpen]);
   const resolveSubjectLessonType = useCallback(
     (subjectName: string): LessonType | undefined => {
       const normalized = subjectName.trim().toLowerCase();
@@ -212,6 +282,198 @@ const ScheduleForm = ({
     [fetchTeacherOptions]
   );
 
+  const requestTeacherSuggestion = useCallback(
+    async (groupId: string, subject: string) => {
+      const normalizedGroup = groupId.trim();
+      const normalizedSubject = subject.trim();
+      if (!normalizedGroup || !normalizedSubject) {
+        return null;
+      }
+
+      const key = `${normalizedGroup.toLowerCase()}::${normalizedSubject.toLowerCase()}`;
+      if (teacherSuggestionCacheRef.current.has(key)) {
+        return teacherSuggestionCacheRef.current.get(key) ?? null;
+      }
+
+      try {
+        const suggestion = await fetchTeacherSuggestion(normalizedGroup, normalizedSubject);
+        teacherSuggestionCacheRef.current.set(key, suggestion ?? null);
+        return suggestion ?? null;
+      } catch (error) {
+        console.warn("Teacher suggestion fetch failed", error);
+        teacherSuggestionCacheRef.current.set(key, null);
+        return null;
+      }
+    },
+    []
+  );
+
+  const autoSuggestTeacher = useCallback(
+    async (groupId: string, subject: string, options?: { subgroupIndex?: number }) => {
+      const normalizedGroup = groupId.trim();
+      const normalizedSubject = subject.trim();
+      if (!normalizedGroup || !normalizedSubject) {
+        return;
+      }
+
+      const suggestion = await requestTeacherSuggestion(normalizedGroup, normalizedSubject);
+      if (!suggestion) {
+        return;
+      }
+
+      queueTeacherFetch(suggestion.teacherId);
+
+      if (options && typeof options.subgroupIndex === "number") {
+        const targetIndex = options.subgroupIndex;
+        setFormState((prev) => {
+          if (!prev.subgroups || targetIndex < 0 || targetIndex >= prev.subgroups.length) {
+            return prev;
+          }
+
+          const current = prev.subgroups[targetIndex];
+          if (!current) {
+            return prev;
+          }
+
+          if (current.teacherId && current.teacherId.trim().length > 0) {
+            return prev;
+          }
+
+          const currentSubject = current.subject ?? "";
+          if (currentSubject.trim().toLowerCase() !== normalizedSubject.toLowerCase()) {
+            return prev;
+          }
+
+          const nextSubgroups = prev.subgroups.map((item, index) =>
+            index === targetIndex ? { ...item, teacherId: suggestion.teacherId } : item
+          );
+
+          const shouldUpdatePrimaryTeacher =
+            targetIndex === 0 && (!prev.teacherId || prev.teacherId.trim().length === 0);
+
+          return {
+            ...prev,
+            ...(shouldUpdatePrimaryTeacher ? { teacherId: suggestion.teacherId } : {}),
+            subgroups: nextSubgroups
+          };
+        });
+        return;
+      }
+
+      setFormState((prev) => {
+        if (prev.teacherId && prev.teacherId.trim().length > 0) {
+          return prev;
+        }
+
+        const currentSubject = prev.subject ?? "";
+        if (currentSubject.trim().toLowerCase() !== normalizedSubject.toLowerCase()) {
+          return prev;
+        }
+
+        return {
+          ...prev,
+          teacherId: suggestion.teacherId
+        };
+      });
+    },
+    [queueTeacherFetch, requestTeacherSuggestion]
+  );
+
+  const applyEntrySuggestion = useCallback(
+    (suggestion: ScheduleEntry) => {
+      setSubjectOptions((prev) => {
+        const map = new Map<string, Subject>();
+        prev.forEach((subject) => {
+          map.set(subject.name.toLowerCase(), subject);
+        });
+
+        const registerSubject = (name: string | undefined, lessonType: LessonType | undefined) => {
+          if (!name) {
+            return;
+          }
+          const normalized = name.toLowerCase();
+          if (!map.has(normalized)) {
+            map.set(normalized, {
+              name,
+              defaultLessonType: lessonType ?? defaultState.lessonType
+            });
+          }
+        };
+
+        registerSubject(suggestion.subject, suggestion.lessonType);
+        suggestion.subgroups?.forEach((subgroup) => {
+          registerSubject(subgroup.subject, subgroup.lessonType);
+        });
+
+        return Array.from(map.values());
+      });
+
+      const normalizedSubgroups =
+        suggestion.subgroups && suggestion.subgroups.length > 0
+          ? suggestion.subgroups.map((subgroup) => ({
+              name: subgroup.name,
+              subject: subgroup.subject,
+              teacherId: subgroup.teacherId,
+              classroom: subgroup.classroom,
+              lessonType: subgroup.lessonType,
+              isActive: subgroup.isActive === false ? false : true
+            }))
+          : null;
+
+      setFormState((prev) => {
+        const next: SchedulePayload = { ...prev };
+
+        if (isBlank(prev.subject) && !isBlank(suggestion.subject)) {
+          next.subject = suggestion.subject;
+        }
+
+        if (isBlank(prev.teacherId) && !isBlank(suggestion.teacherId)) {
+          next.teacherId = suggestion.teacherId;
+        }
+
+        if (isBlank(prev.classroom) && !isBlank(suggestion.classroom)) {
+          next.classroom = suggestion.classroom;
+        }
+
+        const hasCustomSubgroups = Array.isArray(prev.subgroups) && prev.subgroups.length > 0;
+        if (
+          !hasCustomSubgroups &&
+          suggestion.lessonType &&
+          (prev.lessonType === defaultState.lessonType || isBlank(prev.subject))
+        ) {
+          next.lessonType = suggestion.lessonType;
+        }
+
+        if (
+          normalizedSubgroups &&
+          (!Array.isArray(prev.subgroups) || prev.subgroups.length === 0)
+        ) {
+          next.subgroups = normalizedSubgroups;
+        }
+
+        return next;
+      });
+
+      if (normalizedSubgroups && normalizedSubgroups.length > 0) {
+        setIsSplit(true);
+        normalizedSubgroups.forEach((subgroup) => {
+          if (!isBlank(subgroup.teacherId)) {
+            queueTeacherFetch(subgroup.teacherId);
+          }
+        });
+      }
+
+      if (suggestion.isStreamLecture && !isStreamLecture) {
+        setIsStreamLecture(true);
+      }
+
+      if (!isBlank(suggestion.teacherId)) {
+        queueTeacherFetch(suggestion.teacherId);
+      }
+    },
+    [isStreamLecture, queueTeacherFetch]
+  );
+
   const handleSubjectInput = useCallback(
     (value: string) => {
       const defaultType = resolveSubjectLessonType(value);
@@ -232,8 +494,10 @@ const ScheduleForm = ({
         subject: value,
         ...(defaultType ? { lessonType: defaultType } : {})
       }));
+
+      void autoSuggestTeacher(formState.groupId, value);
     },
-    [formState.lessonType, resolveSubjectLessonType]
+    [formState.groupId, formState.lessonType, autoSuggestTeacher, resolveSubjectLessonType]
   );
 
   const handleTeacherInput = useCallback(
@@ -246,6 +510,36 @@ const ScheduleForm = ({
     },
     [queueTeacherFetch]
   );
+
+  const handleDateChange = useCallback((value: string) => {
+    setSelectedDate(value);
+
+    if (!value) {
+      setDateError(null);
+      return;
+    }
+
+    const parsed = parseDateInputValue(value);
+    if (!parsed) {
+      setDateError("Невірна дата");
+      return;
+    }
+
+    const dayIndex = getScheduleDayIndex(parsed);
+    if (dayIndex === null) {
+      setDateError("Дата припадає на вихідний день");
+      return;
+    }
+
+    const variant = getWeekVariantForDate(parsed);
+    setDateError(null);
+    setFormState((prev) => ({
+      ...prev,
+      dayOfWeek: dayIndex,
+      weekType: variant
+    }));
+    entrySuggestionAppliedRef.current.clear();
+  }, []);
 
   useEffect(() => {
     if (initialData) {
@@ -267,17 +561,143 @@ const ScheduleForm = ({
       setIsSplit(hasInitialSubgroups);
   setAllowOverlap(Boolean((initialData as any).allowClassroomOverlap));
   setIsStreamLecture(Boolean((initialData as any).isStreamLecture));
+      const nextDate = findNextMatchingDate(
+        typeof rest.dayOfWeek === "number" ? rest.dayOfWeek : defaultState.dayOfWeek,
+        rest.weekType ?? defaultState.weekType
+      );
+      setSelectedDate(nextDate ? toDateInputValue(nextDate) : "");
+      setDateError(null);
       queueTeacherFetch(rest.teacherId ?? "");
     } else {
       setFormState({ ...defaultState });
       setIsSplit(false);
+      setAllowOverlap(false);
+      setIsStreamLecture(false);
+      setSelectedDate("");
+      setDateError(null);
       queueTeacherFetch("");
     }
   }, [initialData, queueTeacherFetch]);
 
   useEffect(() => {
+    if (!isOpen || initialData || resolvedIntent === "edit") {
+      return;
+    }
+
+    if (!suggestedDate || selectedDate) {
+      return;
+    }
+
+    const parsed = parseDateInputValue(suggestedDate);
+    if (!parsed) {
+      return;
+    }
+
+    setSelectedDate(toDateInputValue(parsed));
+    setDateError(null);
+
+    const dayIndex = getScheduleDayIndex(parsed);
+    if (dayIndex === null) {
+      return;
+    }
+
+    const variant = getWeekVariantForDate(parsed);
+    setFormState((prev) => ({
+      ...prev,
+      dayOfWeek: dayIndex,
+      weekType: variant
+    }));
+    entrySuggestionAppliedRef.current.clear();
+  }, [initialData, isOpen, resolvedIntent, selectedDate, suggestedDate]);
+
+  useEffect(() => {
     teacherValueRef.current = formState.teacherId;
   }, [formState.teacherId]);
+
+  useEffect(() => {
+    if (!isOpen || resolvedIntent === "edit" || initialData) {
+      return;
+    }
+
+    const groupId = formState.groupId.trim();
+    if (!groupId) {
+      return;
+    }
+
+    const suggestionKey = `${groupId}|${formState.dayOfWeek}|${formState.timeSlot}|${formState.weekType}`;
+    if (entrySuggestionAppliedRef.current.has(suggestionKey)) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadSuggestion = async () => {
+      try {
+        const suggestion = await fetchEntrySuggestion({
+          groupId,
+          weekType: formState.weekType,
+          dayOfWeek: formState.dayOfWeek,
+          timeSlot: formState.timeSlot
+        });
+        if (cancelled) {
+          return;
+        }
+        entrySuggestionAppliedRef.current.add(suggestionKey);
+        if (suggestion) {
+          applyEntrySuggestion(suggestion);
+        }
+      } catch (error) {
+        console.warn("Entry suggestion fetch failed", error);
+        entrySuggestionAppliedRef.current.add(suggestionKey);
+      }
+    };
+
+    void loadSuggestion();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyEntrySuggestion,
+    formState.dayOfWeek,
+    formState.groupId,
+    formState.timeSlot,
+    formState.weekType,
+    initialData,
+    isOpen,
+    resolvedIntent
+  ]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const groupId = formState.groupId.trim();
+    if (!groupId) {
+      return;
+    }
+
+    if (!isSplit) {
+      const subject = formState.subject.trim();
+      const teacherId = formState.teacherId?.trim() ?? "";
+      if (subject && teacherId.length === 0) {
+        void autoSuggestTeacher(groupId, subject);
+      }
+      return;
+    }
+
+    if (!formState.subgroups) {
+      return;
+    }
+
+    formState.subgroups.forEach((subgroup, index) => {
+      const subject = subgroup.subject?.trim() ?? "";
+      const teacherId = subgroup.teacherId?.trim() ?? "";
+      if (subject && teacherId.length === 0) {
+        void autoSuggestTeacher(groupId, subject, { subgroupIndex: index });
+      }
+    });
+  }, [autoSuggestTeacher, formState.groupId, formState.subject, formState.teacherId, formState.subgroups, isOpen, isSplit]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -290,9 +710,16 @@ const ScheduleForm = ({
       try {
         const [groups, subjects] = await Promise.all([fetchGroups(), fetchSubjects()]);
         if (!cancelled) {
-          // if host provided pre-fetched groups via props, merge them
-          const provided = (ScheduleForm as any).props?.allGroups ?? [];
-          setGroupOptions(provided && provided.length > 0 ? provided : groups);
+          setGroupOptions((prev) => {
+            if (prev.length === 0) {
+              return groups;
+            }
+            const map = new Map<string, AcademicGroup>();
+            [...prev, ...groups].forEach((group) => {
+              map.set(group.code, group);
+            });
+            return Array.from(map.values());
+          });
           setSubjectOptions(subjects);
         }
       } catch (error) {
@@ -434,6 +861,8 @@ const ScheduleForm = ({
           return [...prev, { name: trimmed, defaultLessonType: formState.lessonType }];
         });
       }
+
+      void autoSuggestTeacher(formState.groupId, value, { subgroupIndex: index });
     }
 
     setFormState((prev) => {
@@ -564,7 +993,7 @@ const ScheduleForm = ({
 
     setIsSubmitting(true);
     try {
-      await onSubmit(payload, initialData?.id, mode);
+      await onSubmit(payload, shouldSubmitAsNew ? undefined : initialData?.id, mode);
     } finally {
       setIsSubmitting(false);
     }
@@ -584,10 +1013,37 @@ const ScheduleForm = ({
     <div className="modal-overlay" role="dialog" aria-modal="true">
       <div className="modal">
         <div className="modal-header">
-          <h2>{initialData ? "Редагувати пару" : "Нова пара"}</h2>
-          <button className="btn btn--ghost" onClick={onClose} aria-label="Закрити">
-            ✕
-          </button>
+          <h2>{modalTitle}</h2>
+          <div className="modal-header__actions">
+            {resolvedIntent === "edit" && onRequestCopyMode && (
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={onRequestCopyMode}
+                disabled={isSubmitting}
+              >
+                Створити копію
+              </button>
+            )}
+            {resolvedIntent === "copy" && onRequestEditMode && (
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={onRequestEditMode}
+                disabled={isSubmitting}
+              >
+                Повернутися до редагування
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn--ghost modal-header__close"
+              onClick={onClose}
+              aria-label="Закрити"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <datalist id={groupListId}>
@@ -641,6 +1097,20 @@ const ScheduleForm = ({
               required
             />
           </label>
+
+          {showDateField && (
+            <>
+              <label>
+                Дата
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(event) => handleDateChange(event.target.value)}
+                />
+              </label>
+              {dateError && <p className="form-error">{dateError}</p>}
+            </>
+          )}
 
           <label className="checkbox-field">
             <input
@@ -842,7 +1312,7 @@ const ScheduleForm = ({
 
           <div className="modal-actions">
             {/** dean-only option to allow multiple groups in same classroom for this entry */}
-            {((ScheduleForm as any).props?.currentUserRole ?? null) === "dean" && (
+            {currentUserRole === "dean" && (
               <label className="checkbox-field">
                 <input
                   type="checkbox"
@@ -871,7 +1341,9 @@ const ScheduleForm = ({
                 onClick={() => void submit("current")}
                 disabled={isSubmitting}
               >
-                {isSubmitting ? "Зберігаю..." : "Зберегти: тільки на цей варіант"}
+                {isSubmitting
+                  ? submittingLabel
+                  : `${actionVerb}: тільки на цей варіант`}
               </button>
               <button
                 type="button"
@@ -879,7 +1351,9 @@ const ScheduleForm = ({
                 onClick={() => void submit("following")}
                 disabled={isSubmitting}
               >
-                {isSubmitting ? "Зберігаю..." : "Зберегти: для всіх наступних"}
+                {isSubmitting
+                  ? submittingLabel
+                  : `${actionVerb}: для всіх наступних`}
               </button>
             </div>
           </div>

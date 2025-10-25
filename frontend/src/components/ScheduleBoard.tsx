@@ -46,7 +46,9 @@ const ScheduleBoard = ({
       <h2 className="schedule-board__title">{WEEK_VARIANT_LABEL[weekType]}</h2>
       <div
         className="schedule-grid"
-        style={{ gridTemplateColumns: `150px repeat(${daysOfWeek.length}, 1fr)` }}
+        style={{
+          gridTemplateColumns: `128px repeat(${daysOfWeek.length}, minmax(168px, 1fr))`
+        }}
       >
         <div className="grid-header">Час</div>
         {daysOfWeek.map((day) => (
@@ -56,7 +58,10 @@ const ScheduleBoard = ({
         ))}
         {timeSlots.map((slot, index) => (
           <Fragment key={`${weekType}-${slot}`}>
-            <div className="grid-time">{`${index + 1} пара — ${slot}`}</div>
+            <div className="grid-time">
+              <span className="grid-time__index">{`${index + 1} пара`}</span>
+              <span className="grid-time__slot">{slot}</span>
+            </div>
             {daysOfWeek.map((day) => (
               <ScheduleDropZone
                 key={`${weekType}-${day.value}-${slot}`}
@@ -118,7 +123,12 @@ const ScheduleDropZone: FC<ScheduleDropZoneProps> = ({
       className={`grid-cell ${isOver ? "dropping" : ""} ${isEmpty ? "grid-cell--empty" : ""}`}
     >
       {entries.map((entry) => (
-        <ScheduleCard key={entry.id} entry={entry} onEdit={onEdit} onDelete={onDelete} />
+        <ScheduleCard
+          key={entry.id}
+          entry={entry}
+          onEdit={onEdit}
+          onDelete={onDelete}
+        />
       ))}
     </div>
   );

@@ -1,1 +1,2 @@
-export const DND_TYPE = "SCHEDULE_CARD";
+export * from './dnd.ts';
+

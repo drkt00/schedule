@@ -28,6 +28,24 @@ interface ScheduleListQuery extends ParsedQs {
   teacherId?: string | string[];
 }
 
+interface TeacherSuggestionQuery extends ParsedQs {
+  groupId?: string | string[];
+  subject?: string | string[];
+}
+
+interface EntrySuggestionQuery extends ParsedQs {
+  groupId?: string | string[];
+  weekType?: string | string[];
+  dayOfWeek?: string | string[];
+  timeSlot?: string | string[];
+}
+
+interface CopyWeekBody {
+  groupId?: unknown;
+  sourceWeekType?: unknown;
+  targetWeekType?: unknown;
+}
+
 type ChangeRequestRow = {
   id: number;
   scheduleId: number;
@@ -248,6 +266,140 @@ router.post(
   }
 );
 
+router.post(
+  "/copy-week",
+  requireDeanOrAdmin,
+  async (req: AuthenticatedRequest<CopyWeekBody>, res: Response) => {
+    const groupId = ensureString(req.body?.groupId);
+    const sourceWeekType = ensureWeekVariant((req.body as any)?.sourceWeekType);
+    const targetWeekType = ensureWeekVariant((req.body as any)?.targetWeekType);
+
+    if (!groupId || !sourceWeekType || !targetWeekType) {
+      return res
+        .status(400)
+        .json({ message: "Некоректні дані для копіювання тижня" });
+    }
+
+    if (sourceWeekType === targetWeekType) {
+      return res
+        .status(400)
+        .json({ message: "Тижні для копіювання мають відрізнятися" });
+    }
+
+    try {
+      const db = await getDb();
+      await db.run("BEGIN");
+
+      let inserted = 0;
+      let removed = 0;
+
+      try {
+        const sourceRows = await db.all<ScheduleRow[]>(
+          "SELECT * FROM schedule WHERE groupId = ? AND weekType = ?",
+          groupId,
+          sourceWeekType
+        );
+
+        if (sourceRows.length === 0) {
+          await db.run("ROLLBACK");
+          return res
+            .status(404)
+            .json({ message: "Для обраного тижня немає занять" });
+        }
+
+        const targetRows = await db.all<ScheduleRow[]>(
+          "SELECT id FROM schedule WHERE groupId = ? AND weekType = ?",
+          groupId,
+          targetWeekType
+        );
+        removed = targetRows.length;
+
+        if (removed > 0) {
+          await db.run(
+            "DELETE FROM schedule WHERE groupId = ? AND weekType = ?",
+            groupId,
+            targetWeekType
+          );
+        }
+
+        for (const row of sourceRows) {
+          const entry = mapScheduleRow(row);
+          const normalizedSubgroups =
+            entry.subgroups && entry.subgroups.length > 0
+              ? entry.subgroups.map(({ teacherName: _ignoredName, isActive: _ignoredActive, ...rest }) => rest)
+              : null;
+
+          const candidate: ScheduleBody = {
+            groupId: entry.groupId,
+            subject: entry.subject,
+            teacherId: entry.teacherId,
+            classroom: entry.classroom,
+            dayOfWeek: entry.dayOfWeek,
+            timeSlot: entry.timeSlot,
+            weekType: targetWeekType,
+            lessonType: entry.lessonType,
+            subgroups: normalizedSubgroups,
+            isStreamLecture: entry.isStreamLecture ? true : undefined
+          };
+
+          const conflicts = await findScheduleConflicts(db, candidate);
+          if (conflicts.length > 0) {
+            await db.run("ROLLBACK");
+            return res.status(409).json({
+              message: "Не вдалося скопіювати розклад через конфлікти",
+              conflicts
+            });
+          }
+
+          await ensureSubjectsForEntry(db, candidate);
+          await db.run(
+            `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            candidate.groupId,
+            candidate.subject,
+            candidate.teacherId,
+            candidate.classroom,
+            candidate.dayOfWeek,
+            candidate.timeSlot,
+            candidate.weekType,
+            candidate.lessonType,
+            serializeSubgroups(candidate.subgroups ?? undefined),
+            candidate.isStreamLecture ? 1 : 0
+          );
+          inserted += 1;
+        }
+
+        await recordAuditLog(db, req.user, "copy", "schedule", null, {
+          groupId,
+          sourceWeekType,
+          targetWeekType,
+          removed,
+          inserted
+        });
+
+        await db.run("COMMIT");
+      } catch (error) {
+        await db.run("ROLLBACK");
+        throw error;
+      }
+
+      const updatedRows = await db.all<ScheduleRow[]>(
+        "SELECT * FROM schedule WHERE groupId = ? ORDER BY weekType, dayOfWeek, timeSlot",
+        groupId
+      );
+      const decorated = await decorateScheduleEntries(
+        db,
+        updatedRows.map(mapScheduleRow)
+      );
+
+      return res.json({ entries: decorated, inserted, removed });
+    } catch (error) {
+      console.error("Copy week error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
 router.put(
   "/:id(\\d+)",
   requireDeanOrAdmin,
@@ -340,6 +492,72 @@ router.get(
       return res.json(definitions);
     } catch (error) {
       console.error("Subgroup definition error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.get(
+  "/suggestions/teacher",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<unknown, Record<string, string>, TeacherSuggestionQuery>,
+    res: Response
+  ) => {
+    const groupId = pickSingleQueryValue(req.query.groupId);
+    const subject = pickSingleQueryValue(req.query.subject);
+
+    if (!groupId || !subject) {
+      return res.status(400).json({ message: "Параметри groupId та subject є обов'язковими" });
+    }
+
+    try {
+      const db = await getDb();
+      const suggestion = await determineTeacherSuggestion(db, groupId, subject);
+      return res.json(suggestion);
+    } catch (error) {
+      console.error("Teacher suggestion error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.get(
+  "/suggestions/entry",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<unknown, Record<string, string>, EntrySuggestionQuery>,
+    res: Response
+  ) => {
+    const groupId = pickSingleQueryValue(req.query.groupId);
+    const timeSlot = pickSingleQueryValue(req.query.timeSlot);
+    const rawDayOfWeek = pickSingleQueryValue(req.query.dayOfWeek);
+    const weekType = ensureWeekVariant(pickSingleQueryValue(req.query.weekType));
+
+    if (!groupId || !timeSlot) {
+      return res.status(400).json({ message: "Параметри groupId та timeSlot є обов'язковими" });
+    }
+
+    const dayOfWeek = Number(rawDayOfWeek);
+    if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 4) {
+      return res.status(400).json({ message: "Невірний параметр dayOfWeek" });
+    }
+
+    if (!ALLOWED_TIME_SLOTS.has(timeSlot)) {
+      return res.status(400).json({ message: "Невірний параметр timeSlot" });
+    }
+
+    try {
+      const db = await getDb();
+      const suggestion = await determineEntrySuggestion(db, {
+        groupId,
+        timeSlot: timeSlot as TimeSlot,
+        dayOfWeek,
+        weekType: weekType ?? undefined
+      });
+      return res.json(suggestion);
+    } catch (error) {
+      console.error("Entry suggestion error", error);
       return res.status(500).json({ message: "Internal server error" });
     }
   }
@@ -1108,6 +1326,17 @@ function ensureLessonType(value: unknown): LessonType | null {
   return null;
 }
 
+function ensureWeekVariant(value: unknown): WeekVariant | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!ALLOWED_WEEK_VARIANTS.has(trimmed)) {
+    return null;
+  }
+  return trimmed as WeekVariant;
+}
+
 function ensureString(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
@@ -1550,6 +1779,126 @@ async function fetchTeacherNameMap(
   return map;
 }
 
+async function determineTeacherSuggestion(
+  db: DbClient,
+  groupId: string,
+  subject: string
+): Promise<TeacherSuggestion | null> {
+  const normalizedSubject = subject.trim().toLowerCase();
+  if (!normalizedSubject) {
+    return null;
+  }
+
+  const rows = await db.all<ScheduleRow[]>(
+    "SELECT * FROM schedule WHERE groupId = ?",
+    groupId
+  );
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const entries = rows.map(mapScheduleRow);
+  const counts = new Map<string, number>();
+
+  const addOccurrence = (teacherId: string | undefined | null) => {
+    if (!teacherId) {
+      return;
+    }
+    counts.set(teacherId, (counts.get(teacherId) ?? 0) + 1);
+  };
+
+  entries.forEach((entry) => {
+    const primarySubject = (entry.subject ?? "").trim().toLowerCase();
+    if (primarySubject === normalizedSubject) {
+      addOccurrence(entry.teacherId);
+    }
+
+    if (Array.isArray(entry.subgroups)) {
+      entry.subgroups.forEach((subgroup) => {
+        const subgroupSubject = (subgroup.subject ?? "").trim().toLowerCase();
+        if (subgroupSubject === normalizedSubject) {
+          addOccurrence(subgroup.teacherId);
+        }
+      });
+    }
+  });
+
+  if (counts.size === 0) {
+    return null;
+  }
+
+  const [teacherId, occurrences] = Array.from(counts.entries()).sort(
+    (a, b) => b[1] - a[1]
+  )[0];
+
+  const teacherRow = await db.get<TeacherNameRow | undefined>(
+    "SELECT username, fullName FROM users WHERE username = ?",
+    teacherId
+  );
+
+  return {
+    teacherId,
+    teacherName: teacherRow?.fullName ?? null,
+    occurrences
+  } satisfies TeacherSuggestion;
+}
+
+async function determineEntrySuggestion(
+  db: DbClient,
+  params: EntrySuggestionParams
+): Promise<ScheduleEntry | null> {
+  const { groupId, dayOfWeek, timeSlot, weekType } = params;
+
+  const decorate = async (row: ScheduleRow | undefined | null) => {
+    if (!row) {
+      return null;
+    }
+    const [entry] = await decorateScheduleEntries(db, [mapScheduleRow(row)]);
+    return entry ?? null;
+  };
+
+  if (weekType) {
+    const sameWeek = await db.get<ScheduleRow | undefined>(
+      `SELECT * FROM schedule WHERE groupId = ? AND dayOfWeek = ? AND timeSlot = ? AND weekType = ? ORDER BY id DESC LIMIT 1`,
+      groupId,
+      dayOfWeek,
+      timeSlot,
+      weekType
+    );
+    if (sameWeek) {
+      return decorate(sameWeek);
+    }
+
+    const altWeek = await db.get<ScheduleRow | undefined>(
+      `SELECT * FROM schedule WHERE groupId = ? AND dayOfWeek = ? AND timeSlot = ? AND weekType <> ? ORDER BY id DESC LIMIT 1`,
+      groupId,
+      dayOfWeek,
+      timeSlot,
+      weekType
+    );
+    if (altWeek) {
+      return decorate(altWeek);
+    }
+  }
+
+  const anyWeek = await db.get<ScheduleRow | undefined>(
+    `SELECT * FROM schedule WHERE groupId = ? AND dayOfWeek = ? AND timeSlot = ? ORDER BY id DESC LIMIT 1`,
+    groupId,
+    dayOfWeek,
+    timeSlot
+  );
+  if (anyWeek) {
+    return decorate(anyWeek);
+  }
+
+  const fallback = await db.get<ScheduleRow | undefined>(
+    `SELECT * FROM schedule WHERE groupId = ? ORDER BY id DESC LIMIT 1`,
+    groupId
+  );
+  return decorate(fallback ?? undefined);
+}
+
 type EntryLike = ScheduleEntry | ScheduleBody;
 
 type ScheduleConflict = {
@@ -1572,6 +1921,19 @@ type Assignment = {
   classroom: string;
   subgroupName?: string;
 };
+
+type TeacherSuggestion = {
+  teacherId: string;
+  teacherName: string | null;
+  occurrences: number;
+};
+
+interface EntrySuggestionParams {
+  groupId: string;
+  dayOfWeek: number;
+  timeSlot: TimeSlot;
+  weekType?: WeekVariant;
+}
 
 function collectAssignments(entry: EntryLike): Assignment[] {
   const assignments: Assignment[] = [];

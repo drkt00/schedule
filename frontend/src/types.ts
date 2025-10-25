@@ -96,6 +96,24 @@ export interface SchedulePayload extends Omit<ScheduleEntry, "id"> {
   isStreamLecture?: boolean | null;
 }
 
+export interface CopyWeekRequest {
+  groupId: string;
+  sourceWeekType: WeekVariant;
+  targetWeekType: WeekVariant;
+}
+
+export interface CopyWeekResponse {
+  entries: ScheduleEntry[];
+  inserted: number;
+  removed: number;
+}
+
+export interface TeacherSuggestion {
+  teacherId: string;
+  teacherName: string | null;
+  occurrences: number;
+}
+
 export interface ScheduleConflict {
   type: "teacher" | "classroom";
   teacherId: string;

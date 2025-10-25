@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useDrag, type DragSourceMonitor } from "react-dnd";
 import type { ScheduleEntry } from "../types";
-import { LESSON_TYPE_LABEL, WEEK_VARIANT_LABEL } from "../types";
 import { DND_TYPE } from "../constants/dnd";
 
 interface ScheduleCardProps {
@@ -36,17 +35,10 @@ const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
           Група: <strong>{entry.groupId}</strong>
         </div>
       ) : (
-        <>
-          <div className="schedule-card__title">
-            {entry.subject}
-            {entry.isStreamLecture && <span className="stream-badge">Потік</span>}
-          </div>
-          <div className="schedule-card__meta schedule-card__meta--summary">
-            <span>Група: {entry.groupId}</span>
-            <span>Тиждень: {WEEK_VARIANT_LABEL[entry.weekType]}</span>
-            <span>Тип: {LESSON_TYPE_LABEL[entry.lessonType]}</span>
-          </div>
-        </>
+        <div className="schedule-card__title">
+          {entry.subject}
+          {entry.isStreamLecture && <span className="stream-badge">Потік</span>}
+        </div>
       )}
 
       {hasSubgroups ? (
@@ -64,21 +56,21 @@ const ScheduleCard = ({ entry, onEdit, onDelete }: ScheduleCardProps) => {
                 className={`schedule-card__subgroup ${colorClass}`}
                 aria-label={`Підгрупа ${subgroup.name}`}
               >
-              <div className="schedule-card__subgroup-name">{subgroup.name}</div>
-              <div className="schedule-card__subgroup-meta">
-                <span>Предмет: {subgroup.subject}</span>
-                <span>Тип: {LESSON_TYPE_LABEL[subgroup.lessonType]}</span>
-                <span>Викладач: {subgroup.teacherName ?? subgroup.teacherId}</span>
-                <span>Аудиторія: {subgroup.classroom}</span>
-              </div>
+                <div className="schedule-card__subgroup-name">{subgroup.name}</div>
+                <div className="schedule-card__subgroup-meta">
+                  <span>{subgroup.subject}</span>
+                  <span>Викл.: {subgroup.teacherName ?? subgroup.teacherId}</span>
+                  <span>Ауд.: {subgroup.classroom}</span>
+                </div>
               </div>
             );
           })}
         </div>
       ) : (
         <div className="schedule-card__meta">
-          <span>Викладач: {entry.teacherName ?? entry.teacherId}</span>
-          <span>Аудиторія: {entry.classroom}</span>
+          <span>Гр.: {entry.groupId}</span>
+          <span>Викл.: {entry.teacherName ?? entry.teacherId}</span>
+          <span>Ауд.: {entry.classroom}</span>
         </div>
       )}
       <div className="schedule-card__actions">
