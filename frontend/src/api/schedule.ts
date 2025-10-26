@@ -12,7 +12,9 @@ import type {
   SchedulePayload,
   TeacherSuggestion,
   TimeSlot,
-  WeekVariant
+  WeekVariant,
+  ScheduleImportRequest,
+  ScheduleImportResponse
 } from "../types";
 
 export const fetchSchedule = async (groupId?: string) => {
@@ -83,6 +85,11 @@ export const fetchEntrySuggestion = async (params: {
     "/schedule/suggestions/entry",
     { params }
   );
+  return data;
+};
+
+export const importSchedule = async (payload: ScheduleImportRequest) => {
+  const { data } = await api.post<ScheduleImportResponse>("/schedule/import", payload);
   return data;
 };
 

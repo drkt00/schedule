@@ -228,3 +228,41 @@ export interface MoveSchedulePayload {
   dayOfWeek: number;
   timeSlot: TimeSlot;
 }
+
+export interface ScheduleImportSubgroupPayload {
+  name?: string;
+  subject?: string;
+  teacherId?: string;
+  classroom?: string;
+  lessonType?: LessonType;
+  isActive?: boolean | null;
+}
+
+export interface ScheduleImportEntryPayload {
+  subject: string;
+  teacherId: string;
+  classroom: string;
+  dayOfWeek: number;
+  timeSlot: TimeSlot;
+  weekType: WeekVariant;
+  lessonType?: LessonType;
+  isStreamLecture?: boolean | null;
+  subgroups?: ScheduleImportSubgroupPayload[];
+}
+
+export interface ScheduleImportGroupPayload {
+  sourceGroupId?: string | null;
+  targetGroupId: string;
+  clearExisting?: boolean;
+  entries: ScheduleImportEntryPayload[];
+}
+
+export interface ScheduleImportRequest {
+  groups: ScheduleImportGroupPayload[];
+}
+
+export interface ScheduleImportResponse {
+  inserted: number;
+  clearedGroups: string[];
+  entries: ScheduleEntry[];
+}

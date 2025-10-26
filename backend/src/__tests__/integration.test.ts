@@ -413,6 +413,70 @@ describe("Auth and schedule flow", () => {
     expect(subgroupIds).toEqual(["МН-31", "МН-32"]);
   });
 
+  it("imports schedule entries from JSON payload", async () => {
+    const importGroupCode = "IMP-1";
+
+    await request(app)
+      .post("/admin/groups")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ code: importGroupCode, displayName: importGroupCode });
+
+    const importResponse = await request(app)
+      .post("/schedule/import")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        groups: [
+          {
+            sourceGroupId: "json-demo",
+            targetGroupId: importGroupCode,
+            clearExisting: true,
+            entries: [
+              {
+                subject: "Історія України",
+                teacherId: "t1",
+                classroom: "105",
+                dayOfWeek: 2,
+                timeSlot: "08:00-09:20",
+                weekType: "variant1",
+                lessonType: "lecture"
+              },
+              {
+                subject: "Історія України",
+                teacherId: "t1",
+                classroom: "105",
+                dayOfWeek: 2,
+                timeSlot: "09:30-10:50",
+                weekType: "variant2",
+                lessonType: "lecture"
+              }
+            ]
+          }
+        ]
+      });
+
+    expect(importResponse.statusCode).toBe(201);
+    expect(importResponse.body).toMatchObject({ inserted: 2 });
+    expect(Array.isArray(importResponse.body.entries)).toBe(true);
+    const importedIds = importResponse.body.entries.map((entry: any) => entry.id);
+    expect(importedIds).toHaveLength(2);
+
+    const scheduleResponse = await request(app)
+      .get("/schedule")
+      .query({ groupId: importGroupCode })
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(scheduleResponse.statusCode).toBe(200);
+    expect(scheduleResponse.body).toHaveLength(2);
+    const subjects = scheduleResponse.body.map((entry: any) => entry.subject);
+    expect(new Set(subjects)).toEqual(new Set(["Історія України"]));
+
+    for (const id of importedIds) {
+      await request(app)
+        .delete(`/schedule/${id}`)
+        .set("Authorization", `Bearer ${adminToken}`);
+    }
+  });
+
   it("deletes a schedule entry", async () => {
     const response = await request(app)
       .delete(`/schedule/${scheduleId}`)
