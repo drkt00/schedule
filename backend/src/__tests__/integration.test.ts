@@ -23,6 +23,9 @@ let teacherSessionToken = "";
 let teacherScheduleId = 0;
 let pendingRequestId = 0;
 let rejectedRequestId = 0;
+let mnSharedSeminarId = 0;
+let mn31SeminarId = 0;
+let mn32SeminarId = 0;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = "test-secret";
@@ -252,7 +255,10 @@ describe("Auth and schedule flow", () => {
           },
           {
             name: "МН-32",
-            isActive: false
+            subject: "Вища математика (лекція)",
+            teacherId: "math-lecturer",
+            classroom: "401",
+            lessonType: "lecture"
           }
         ]
       });
@@ -271,9 +277,140 @@ describe("Auth and schedule flow", () => {
     const [entry] = listResponse.body;
     expect(entry.weekType).toBe("variant1");
     expect(entry.subgroups).toBeDefined();
-    expect(entry.subgroups).toHaveLength(1);
-    const [subgroup] = entry.subgroups;
-    expect(subgroup.name).toBe("МН-31");
+    expect(entry.subgroups).toHaveLength(2);
+    const subgroupNames = entry.subgroups.map((item: any) => item.name).sort();
+    expect(subgroupNames).toEqual(["МН-31", "МН-32"]);
+  });
+
+  it("creates shared seminars for subgroups", async () => {
+    const response = await request(app)
+      .post("/schedule")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        groupId: "МН-3",
+        subject: "Лінійна алгебра",
+        teacherId: "math-practice",
+        classroom: "402",
+        dayOfWeek: 4,
+        timeSlot: "09:30-10:50",
+        weekType: "variant1",
+        lessonType: "seminar",
+        subgroups: [
+          {
+            name: "МН-31",
+            subject: "Лінійна алгебра (семінар)",
+            teacherId: "math-practice",
+            classroom: "402",
+            lessonType: "seminar"
+          },
+          {
+            name: "МН-32",
+            subject: "Лінійна алгебра (семінар)",
+            teacherId: "math-practice",
+            classroom: "403",
+            lessonType: "seminar"
+          }
+        ]
+      });
+
+    expect(response.statusCode).toBe(201);
+    mnSharedSeminarId = response.body.id;
+    expect(mnSharedSeminarId).toBeGreaterThan(0);
+  });
+
+  it("creates subgroup-only seminars", async () => {
+    const mn31Response = await request(app)
+      .post("/schedule")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        groupId: "МН-31",
+        subject: "Лінійна алгебра (семінар)",
+        teacherId: "math-practice",
+        classroom: "312",
+        dayOfWeek: 4,
+        timeSlot: "11:00-12:20",
+        weekType: "variant1",
+        lessonType: "seminar"
+      });
+
+    expect(mn31Response.statusCode).toBe(201);
+    mn31SeminarId = mn31Response.body.id;
+    expect(mn31SeminarId).toBeGreaterThan(0);
+
+    const mn32Response = await request(app)
+      .post("/schedule")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        groupId: "МН-32",
+        subject: "Лінійна алгебра (семінар)",
+        teacherId: "math-practice",
+        classroom: "313",
+        dayOfWeek: 4,
+        timeSlot: "12:40-14:00",
+        weekType: "variant1",
+        lessonType: "seminar"
+      });
+
+    expect(mn32Response.statusCode).toBe(201);
+    mn32SeminarId = mn32Response.body.id;
+    expect(mn32SeminarId).toBeGreaterThan(0);
+  });
+
+  it("returns combined schedule for subgroup requests", async () => {
+    const response = await request(app)
+      .get("/schedule")
+      .query({ groupId: "МН-31" })
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(response.statusCode).toBe(200);
+    expect(Array.isArray(response.body)).toBe(true);
+    expect(response.body).toHaveLength(3);
+
+    const lectureEntry = response.body.find((entry: any) => entry.lessonType === "lecture");
+    expect(lectureEntry).toBeDefined();
+    expect(lectureEntry.groupId).toBe("МН-3");
+
+    const sharedSeminar = response.body.find(
+      (entry: any) => entry.id === mnSharedSeminarId
+    );
+    expect(sharedSeminar).toBeDefined();
+    expect(sharedSeminar.subgroups).toHaveLength(1);
+    expect(sharedSeminar.subgroups[0].name).toBe("МН-31");
+
+    const subgroupSeminar = response.body.find(
+      (entry: any) => entry.id === mn31SeminarId
+    );
+    expect(subgroupSeminar).toBeDefined();
+    expect(subgroupSeminar.groupId).toBe("МН-31");
+
+    const foreignSubgroup = response.body.find(
+      (entry: any) => entry.groupId === "МН-32" || entry.subgroups?.some((sg: any) => sg.name === "МН-32")
+    );
+    expect(foreignSubgroup).toBeUndefined();
+  });
+
+  it("returns full schedule for base group requests", async () => {
+    const response = await request(app)
+      .get("/schedule")
+      .query({ groupId: "МН-3" })
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(response.statusCode).toBe(200);
+    expect(Array.isArray(response.body)).toBe(true);
+    expect(response.body).toHaveLength(4);
+
+    const sharedSeminar = response.body.find((entry: any) => entry.id === mnSharedSeminarId);
+    expect(sharedSeminar).toBeDefined();
+    expect(sharedSeminar.subgroups).toHaveLength(2);
+
+    const subgroupIds = Array.from(
+      new Set(
+        response.body
+          .filter((entry: any) => entry.groupId !== "МН-3")
+          .map((entry: any) => entry.groupId)
+      )
+    ).sort();
+    expect(subgroupIds).toEqual(["МН-31", "МН-32"]);
   });
 
   it("deletes a schedule entry", async () => {

@@ -113,11 +113,14 @@ router.get(
         teacherFilter = rawTeacherId;
       }
 
-      const rows = rawGroupId
-        ? await db.all<ScheduleRow[]>("SELECT * FROM schedule WHERE groupId = ?", rawGroupId)
-        : await db.all<ScheduleRow[]>("SELECT * FROM schedule");
+      let normalized: ScheduleEntry[];
 
-      let normalized = rows.map(mapScheduleRow);
+      if (rawGroupId) {
+        normalized = await fetchScheduleEntriesForGroup(db, rawGroupId);
+      } else {
+        const rows = await db.all<ScheduleRow[]>("SELECT * FROM schedule");
+        normalized = rows.map(mapScheduleRow);
+      }
 
       if (teacherFilter) {
         normalized = normalized
@@ -129,7 +132,7 @@ router.get(
       return res.json(enriched);
     } catch (error) {
       console.error("Schedule list error", error);
-          const countOnly = pickSingleQueryValue(req.query.countOnly as any);
+      return res.status(500).json({ message: "Internal server error" });
     }
   }
 );
@@ -1358,6 +1361,117 @@ function pickSingleQueryValue(value: string | string[] | undefined): string | un
     }
   }
   return undefined;
+}
+
+async function fetchScheduleEntriesForGroup(db: DbClient, groupId: string): Promise<ScheduleEntry[]> {
+  const normalizedId = groupId.trim();
+  if (normalizedId.length === 0) {
+    return [];
+  }
+
+  const subgroupDefinitions = await getSubgroupDefinitions(db, normalizedId);
+  if (subgroupDefinitions.length > 0) {
+    const subgroupNames = subgroupDefinitions.map((definition) => definition.name);
+    return fetchEntriesForBaseGroup(db, normalizedId, subgroupNames);
+  }
+
+  const parentRow = await db.get<{ groupId: string } | undefined>(
+    "SELECT groupId FROM group_subgroups WHERE name = ? LIMIT 1",
+    normalizedId
+  );
+
+  if (parentRow?.groupId) {
+    return fetchEntriesForSubgroup(db, parentRow.groupId, normalizedId);
+  }
+
+  const rows = await db.all<ScheduleRow[]>(
+    "SELECT * FROM schedule WHERE groupId = ?",
+    normalizedId
+  );
+  return rows.map(mapScheduleRow);
+}
+
+async function fetchEntriesForBaseGroup(
+  db: DbClient,
+  baseGroupId: string,
+  subgroupNames: string[]
+): Promise<ScheduleEntry[]> {
+  const baseRows = await db.all<ScheduleRow[]>(
+    "SELECT * FROM schedule WHERE groupId = ?",
+    baseGroupId
+  );
+
+  let subgroupRows: ScheduleRow[] = [];
+  if (subgroupNames.length > 0) {
+    const placeholders = subgroupNames.map(() => "?").join(", ");
+    subgroupRows = await db.all<ScheduleRow[]>(
+      `SELECT * FROM schedule WHERE groupId IN (${placeholders})`,
+      ...subgroupNames
+    );
+  }
+
+  const combined = [...baseRows, ...subgroupRows];
+  return combined.map(mapScheduleRow);
+}
+
+async function fetchEntriesForSubgroup(
+  db: DbClient,
+  baseGroupId: string,
+  subgroupName: string
+): Promise<ScheduleEntry[]> {
+  const baseRows = await db.all<ScheduleRow[]>(
+    "SELECT * FROM schedule WHERE groupId = ?",
+    baseGroupId
+  );
+  const subgroupRows = await db.all<ScheduleRow[]>(
+    "SELECT * FROM schedule WHERE groupId = ?",
+    subgroupName
+  );
+
+  const baseEntries = baseRows.map(mapScheduleRow);
+  const filteredBase = filterEntriesForSubgroup(baseEntries, subgroupName);
+  const subgroupEntries = subgroupRows.map(mapScheduleRow);
+
+  return [...filteredBase, ...subgroupEntries];
+}
+
+function filterEntriesForSubgroup(entries: ScheduleEntry[], subgroupName: string): ScheduleEntry[] {
+  const targetName = subgroupName.trim();
+  if (targetName.length === 0) {
+    return [];
+  }
+
+  return entries.reduce<ScheduleEntry[]>((acc, entry) => {
+    if (entry.lessonType === "lecture") {
+      const matchingLectureSubgroups = entry.subgroups && entry.subgroups.length > 0
+        ? entry.subgroups
+            .filter((subgroup) => subgroup.name === targetName)
+            .map((subgroup) => ({ ...subgroup }))
+        : undefined;
+
+      acc.push({
+        ...entry,
+        subgroups: matchingLectureSubgroups && matchingLectureSubgroups.length > 0
+          ? matchingLectureSubgroups
+          : entry.subgroups
+          ? entry.subgroups.map((subgroup) => ({ ...subgroup }))
+          : entry.subgroups
+      });
+      return acc;
+    }
+
+    if (entry.subgroups && entry.subgroups.length > 0) {
+      const matching = entry.subgroups.filter((subgroup) => subgroup.name === targetName);
+      if (matching.length > 0) {
+        acc.push({
+          ...entry,
+          subgroups: matching.map((subgroup) => ({ ...subgroup }))
+        });
+      }
+    }
+
+    return acc;
+  }, []);
 }
 
 function matchEntryForTeacher(entry: ScheduleEntry, teacherId: string): ScheduleEntry | null {
