@@ -14,7 +14,6 @@ import type {
   ScheduleApplyMode,
   ScheduleConflict,
   ScheduleEntry,
-  ScheduleImportResponse,
   SchedulePayload,
   TimeSlot,
   WeekVariant,
@@ -23,7 +22,6 @@ import type {
 import { LESSON_TYPE_LABEL, TIME_SLOTS, WEEK_VARIANT_LABEL, WEEK_VARIANTS } from "../types";
 import ScheduleBoard from "../components/ScheduleBoard";
 import ScheduleForm from "../components/ScheduleForm";
-import ScheduleImportModal from "../components/ScheduleImportModal";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
 import { fetchGroups } from "../api/meta";
@@ -49,6 +47,7 @@ const ScheduleEditorPage = () => {
   const hasAdminAccess = isAdmin(user?.role);
   const hasDeanAccess = isDean(user?.role);
   const navigate = useNavigate();
+  const location = useLocation();
   const [entries, setEntries] = useState<ScheduleEntry[]>([]);
   const [allGroups, setAllGroups] = useState<AcademicGroup[]>([]);
   const [selectedEntry, setSelectedEntry] = useState<ScheduleEntry | null>(null);
@@ -66,7 +65,6 @@ const ScheduleEditorPage = () => {
   const [isCopyingWeek, setIsCopyingWeek] = useState(false);
   const [viewDate, setViewDate] = useState<string>(() => toDateInputValue(new Date()));
   const [showDateField, setShowDateField] = useState(false);
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const loadData = async (groupId?: string): Promise<boolean> => {
     setLoading(true);
@@ -250,22 +248,6 @@ const ScheduleEditorPage = () => {
     setShowDateField(false);
   };
 
-  const handleImportComplete = async (result: ScheduleImportResponse) => {
-    const trimmedGroupId = groupIdFilter.trim();
-    setError(null);
-    setFormError(null);
-    setConflicts(null);
-
-    const success = await loadData(trimmedGroupId || undefined);
-    if (success) {
-      const clearedDetails =
-        result.clearedGroups.length > 0
-          ? ` Очищено: ${result.clearedGroups.join(", ")}.`
-          : "";
-      setStatus(`Імпортовано ${result.inserted} занять.${clearedDetails}`);
-    }
-  };
-
 
   const handleDelete = async (id: number) => {
     try {
@@ -447,15 +429,6 @@ const ScheduleEditorPage = () => {
             >
               Завантажити
             </button>
-            {(hasAdminAccess || hasDeanAccess) && (
-              <button
-                type="button"
-                className="btn btn--ghost"
-                onClick={() => setIsImportModalOpen(true)}
-              >
-                Імпорт з JSON
-              </button>
-            )}
           </div>
           <div className="control-field">
             <label>
@@ -691,14 +664,6 @@ const ScheduleEditorPage = () => {
         onRequestEditMode={handleReturnToEditMode}
         lockDayVariant={formIntent === "create" && showDateField}
       />
-      {(hasAdminAccess || hasDeanAccess) && (
-        <ScheduleImportModal
-          isOpen={isImportModalOpen}
-          groups={allGroups}
-          onClose={() => setIsImportModalOpen(false)}
-          onComplete={handleImportComplete}
-        />
-      )}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   AcademicGroup,
   GroupSubgroupDefinition,
@@ -84,6 +84,121 @@ const lessonTypeOptions = LESSON_TYPES.map((value) => ({
 const TEACHER_THROTTLE_MS = 400;
 
 const isBlank = (value: string | null | undefined): boolean => !value || value.trim().length === 0;
+
+const normalizeTeacherKey = (value: string): string =>
+  value
+    .toString()
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[.\s_-]+/g, "")
+    .trim();
+
+const extractSurname = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const parts = trimmed.split(/[\s,.]+/).filter(Boolean);
+  return parts.length > 0 ? parts[0].toLowerCase() : null;
+};
+
+interface TeacherLookup {
+  byUsername: Map<string, TeacherSummary>;
+  byNormalizedName: Map<string, TeacherSummary[]>;
+  bySurname: Map<string, TeacherSummary[]>;
+}
+
+const buildTeacherLookup = (directory: TeacherSummary[]): TeacherLookup => {
+  const byUsername = new Map<string, TeacherSummary>();
+  const byNormalizedName = new Map<string, TeacherSummary[]>();
+  const bySurname = new Map<string, TeacherSummary[]>();
+
+  directory.forEach((teacher) => {
+    const usernameKey = teacher.username.trim().toLowerCase();
+    if (usernameKey) {
+      byUsername.set(usernameKey, teacher);
+    }
+
+    if (teacher.fullName) {
+      const normalized = normalizeTeacherKey(teacher.fullName);
+      if (normalized) {
+        const list = byNormalizedName.get(normalized) ?? [];
+        list.push(teacher);
+        byNormalizedName.set(normalized, list);
+      }
+
+      const surname = extractSurname(teacher.fullName);
+      if (surname) {
+        const list = bySurname.get(surname) ?? [];
+        list.push(teacher);
+        bySurname.set(surname, list);
+      }
+    }
+  });
+
+  return { byUsername, byNormalizedName, bySurname } satisfies TeacherLookup;
+};
+
+const matchTeacherFromDirectory = (
+  value: string,
+  lookup: TeacherLookup
+): TeacherSummary | null => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const usernameMatch = lookup.byUsername.get(trimmed.toLowerCase());
+  if (usernameMatch) {
+    return usernameMatch;
+  }
+
+  const normalized = normalizeTeacherKey(trimmed);
+  if (normalized) {
+    const normalizedMatches = lookup.byNormalizedName.get(normalized);
+    if (normalizedMatches?.length === 1) {
+      return normalizedMatches[0];
+    }
+  }
+
+  if (!trimmed.includes(" ")) {
+    return null;
+  }
+
+  const surname = extractSurname(trimmed);
+  if (surname) {
+    const surnameMatches = lookup.bySurname.get(surname);
+    if (surnameMatches?.length === 1) {
+      return surnameMatches[0];
+    }
+  }
+
+  return null;
+};
+
+const mergeTeacherDirectory = (
+  current: TeacherSummary[],
+  additions: TeacherSummary[]
+): TeacherSummary[] => {
+  if (additions.length === 0) {
+    return current;
+  }
+  const map = new Map(current.map((item) => [item.username, item] as const));
+  let changed = false;
+  additions.forEach((entry) => {
+    const existing = map.get(entry.username);
+    if (!existing) {
+      map.set(entry.username, entry);
+      changed = true;
+      return;
+    }
+    if (!existing.fullName && entry.fullName) {
+      map.set(entry.username, entry);
+      changed = true;
+    }
+  });
+  return changed ? Array.from(map.values()) : current;
+};
 
 const defaultState: SchedulePayload = {
   groupId: "",
@@ -185,6 +300,7 @@ const ScheduleForm = ({
   const [isStreamLecture, setIsStreamLecture] = useState<boolean>(false);
   const [subjectOptions, setSubjectOptions] = useState<Subject[]>([]);
   const [teacherOptions, setTeacherOptions] = useState<TeacherSummary[]>([]);
+  const [teacherDirectory, setTeacherDirectory] = useState<TeacherSummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [dateError, setDateError] = useState<string | null>(null);
   const showDateField = showDateInput !== undefined ? showDateInput : resolvedIntent !== "create";
@@ -202,6 +318,10 @@ const ScheduleForm = ({
   const teacherValueRef = useRef(formState.teacherId);
   const teacherSuggestionCacheRef = useRef<Map<string, TeacherSuggestion | null>>(new Map());
   const entrySuggestionAppliedRef = useRef<Set<string>>(new Set());
+  const teacherLookup = useMemo(
+    () => buildTeacherLookup(teacherDirectory),
+    [teacherDirectory]
+  );
   useEffect(() => {
     if (resolvedAllGroups.length === 0) {
       return;
@@ -250,6 +370,7 @@ const ScheduleForm = ({
         const data = await searchTeachers(normalized);
         if (lastTeacherQueryRef.current === normalized) {
           setTeacherOptions(data);
+          setTeacherDirectory((prev) => mergeTeacherDirectory(prev, data));
         }
       } catch (error) {
         console.error("Teacher lookup failed", error);
@@ -506,13 +627,15 @@ const ScheduleForm = ({
 
   const handleTeacherInput = useCallback(
     (value: string) => {
+      const matchedTeacher = matchTeacherFromDirectory(value, teacherLookup);
+      const resolvedValue = matchedTeacher ? matchedTeacher.username : value;
       setFormState((prev) => ({
         ...prev,
-        teacherId: value
+        teacherId: resolvedValue
       }));
       queueTeacherFetch(value);
     },
-    [queueTeacherFetch]
+    [queueTeacherFetch, teacherLookup]
   );
 
   const handleDateChange = useCallback((value: string) => {
@@ -617,6 +740,57 @@ const ScheduleForm = ({
   useEffect(() => {
     teacherValueRef.current = formState.teacherId;
   }, [formState.teacherId]);
+
+  useEffect(() => {
+    if (!isOpen || teacherDirectory.length === 0) {
+      return;
+    }
+
+    setFormState((prev) => {
+      let teacherUpdated = false;
+      let subgroupUpdated = false;
+      let nextTeacherId = prev.teacherId;
+
+      if (typeof prev.teacherId === "string" && prev.teacherId.trim().length > 0) {
+        const matchedTeacher = matchTeacherFromDirectory(prev.teacherId, teacherLookup);
+        if (matchedTeacher && matchedTeacher.username !== prev.teacherId) {
+          nextTeacherId = matchedTeacher.username;
+          teacherUpdated = true;
+        }
+      }
+
+      let nextSubgroups = prev.subgroups;
+      if (Array.isArray(prev.subgroups) && prev.subgroups.length > 0) {
+        const updatedSubgroups = prev.subgroups.map((item) => {
+          if (!item.teacherId || item.teacherId.trim().length === 0) {
+            return item;
+          }
+
+          const matchedSubgroupTeacher = matchTeacherFromDirectory(item.teacherId, teacherLookup);
+          if (matchedSubgroupTeacher && matchedSubgroupTeacher.username !== item.teacherId) {
+            subgroupUpdated = true;
+            return { ...item, teacherId: matchedSubgroupTeacher.username };
+          }
+
+          return item;
+        });
+
+        if (subgroupUpdated) {
+          nextSubgroups = updatedSubgroups;
+        }
+      }
+
+      if (!teacherUpdated && !subgroupUpdated) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        ...(teacherUpdated ? { teacherId: nextTeacherId } : {}),
+        ...(subgroupUpdated ? { subgroups: nextSubgroups } : {})
+      };
+    });
+  }, [isOpen, teacherDirectory, teacherLookup]);
 
   useEffect(() => {
     if (!isOpen || resolvedIntent === "edit" || initialData) {
@@ -854,6 +1028,8 @@ const ScheduleForm = ({
     key: K,
     value: ScheduleSubgroup[K]
   ) => {
+    let nextValue = value;
+
     if (key === "subject" && typeof value === "string") {
       const trimmed = value.trim();
       if (trimmed.length > 0) {
@@ -869,6 +1045,14 @@ const ScheduleForm = ({
       void autoSuggestTeacher(formState.groupId, value, { subgroupIndex: index });
     }
 
+    if (key === "teacherId" && typeof value === "string") {
+      const matchedTeacher = matchTeacherFromDirectory(value, teacherLookup);
+      if (matchedTeacher) {
+        nextValue = matchedTeacher.username as ScheduleSubgroup[K];
+      }
+      queueTeacherFetch(value);
+    }
+
     setFormState((prev) => {
       if (!prev.subgroups) {
         return prev;
@@ -879,7 +1063,7 @@ const ScheduleForm = ({
         if (itemIndex !== index) {
           return item;
         }
-        const updated: ScheduleSubgroupFormState = { ...item, [key]: value };
+        const updated: ScheduleSubgroupFormState = { ...item, [key]: nextValue };
         if (key === "subject") {
           const defaultType = resolveSubjectLessonType(value as string);
           if (defaultType) {
@@ -895,7 +1079,7 @@ const ScheduleForm = ({
       const baseUpdates: Partial<SchedulePayload> = {};
       if (index === 0) {
         if (key === "subject") baseUpdates.subject = value as string;
-        if (key === "teacherId") baseUpdates.teacherId = value as string;
+        if (key === "teacherId") baseUpdates.teacherId = nextValue as string;
         if (key === "classroom") baseUpdates.classroom = value as string;
         if (key === "lessonType") baseUpdates.lessonType = value as LessonType;
         if (appliedSubjectLessonType) baseUpdates.lessonType = appliedSubjectLessonType;

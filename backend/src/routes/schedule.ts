@@ -46,17 +46,6 @@ interface CopyWeekBody {
   targetWeekType?: unknown;
 }
 
-interface ScheduleImportGroupRequestBody {
-  sourceGroupId?: unknown;
-  targetGroupId?: unknown;
-  clearExisting?: unknown;
-  entries?: unknown;
-}
-
-interface ScheduleImportRequestBody {
-  groups?: ScheduleImportGroupRequestBody[];
-}
-
 type ChangeRequestRow = {
   id: number;
   scheduleId: number;
@@ -101,17 +90,6 @@ interface ChangeRequestActionBody {
 const router = Router();
 
 router.use(authenticateToken);
-
-class ScheduleImportError extends Error {
-  status: number;
-  details?: Record<string, unknown> | undefined;
-
-  constructor(status: number, message: string, details?: Record<string, unknown>) {
-    super(message);
-    this.status = status;
-    this.details = details;
-  }
-}
 
 router.get(
   "/",
@@ -286,130 +264,6 @@ router.post(
       }
     } catch (error) {
       console.error("Schedule create error", error);
-      return res.status(500).json({ message: "Internal server error" });
-    }
-  }
-);
-
-router.post(
-  "/import",
-  requireDeanOrAdmin,
-  async (
-    req: AuthenticatedRequest<ScheduleImportRequestBody>,
-    res: Response
-  ) => {
-    const groupsPayload = Array.isArray(req.body?.groups) ? req.body.groups : null;
-    if (!groupsPayload || groupsPayload.length === 0) {
-      return res.status(400).json({ message: "Не вказано дані для імпорту" });
-    }
-
-    const db = await getDb();
-    const insertedEntries: ScheduleEntry[] = [];
-    const clearedGroups = new Set<string>();
-
-    await db.run("BEGIN");
-    try {
-      for (const groupPayload of groupsPayload) {
-        const targetGroupId = ensureString(groupPayload?.targetGroupId);
-        if (!targetGroupId) {
-          throw new ScheduleImportError(400, "Некоректна група призначення", {
-            group: groupPayload?.targetGroupId ?? null
-          });
-        }
-
-        const entriesPayload = Array.isArray(groupPayload?.entries) ? groupPayload.entries : [];
-        if (entriesPayload.length === 0) {
-          continue;
-        }
-
-        const clearExisting = Boolean(groupPayload?.clearExisting);
-        if (clearExisting) {
-          await db.run("DELETE FROM schedule WHERE groupId = ?", targetGroupId);
-          clearedGroups.add(targetGroupId);
-        }
-
-        for (let index = 0; index < entriesPayload.length; index += 1) {
-          const rawEntry = entriesPayload[index];
-          if (!rawEntry || typeof rawEntry !== "object") {
-            throw new ScheduleImportError(400, "Некоректні дані заняття", {
-              group: targetGroupId,
-              index
-            });
-          }
-
-          const candidate = {
-            ...(rawEntry as Record<string, unknown>),
-            groupId: targetGroupId
-          } satisfies Record<string, unknown>;
-          delete (candidate as Record<string, unknown>).id;
-
-          const normalized = await normalizeScheduleBody(db, candidate as Partial<ScheduleBody>);
-          if (!normalized) {
-            throw new ScheduleImportError(400, "Не вдалося опрацювати заняття для імпорту", {
-              group: targetGroupId,
-              index
-            });
-          }
-
-          const conflicts = await findScheduleConflicts(db, normalized);
-          if (conflicts.length > 0) {
-            throw new ScheduleImportError(409, "Конфлікт розкладу під час імпорту", {
-              group: targetGroupId,
-              index,
-              conflicts
-            });
-          }
-
-          await ensureSubjectsForEntry(db, normalized);
-
-          const result = await db.run(
-            `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            normalized.groupId,
-            normalized.subject,
-            normalized.teacherId,
-            normalized.classroom,
-            normalized.dayOfWeek,
-            normalized.timeSlot,
-            normalized.weekType,
-            normalized.lessonType,
-            serializeSubgroups(normalized.subgroups),
-            normalized.isStreamLecture ? 1 : 0
-          );
-
-          const [decorated] = await decorateScheduleEntries(db, [
-            { ...normalized, id: result.lastID }
-          ]);
-          if (decorated) {
-            insertedEntries.push(decorated);
-          }
-
-          await recordAuditLog(db, req.user, "import", "schedule", result.lastID, {
-            groupId: normalized.groupId,
-            subject: normalized.subject,
-            dayOfWeek: normalized.dayOfWeek,
-            timeSlot: normalized.timeSlot,
-            weekType: normalized.weekType,
-            sourceGroupId: ensureString(groupPayload?.sourceGroupId) ?? null
-          });
-        }
-      }
-
-      await db.run("COMMIT");
-      return res.status(201).json({
-        inserted: insertedEntries.length,
-        clearedGroups: Array.from(clearedGroups),
-        entries: insertedEntries
-      });
-    } catch (error) {
-      await db.run("ROLLBACK");
-      if (error instanceof ScheduleImportError) {
-        return res.status(error.status).json({
-          message: error.message,
-          details: error.details ?? null
-        });
-      }
-      console.error("Schedule import error", error);
       return res.status(500).json({ message: "Internal server error" });
     }
   }
