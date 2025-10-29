@@ -21,6 +21,7 @@ import {
   type WeekVariant
 } from "../types";
 import { logoutSession } from "../api/auth";
+import { getScheduleDayIndex, getWeekVariantForDate } from "../utils/dateHelpers";
 
 interface TeacherLesson {
   id: string;
@@ -190,6 +191,7 @@ const TeacherSchedulePage = () => {
     setError(null);
     try {
       const data = await fetchTeacherSchedule();
+      setInitialized(false);
       setEntries(data);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Не вдалося завантажити розклад";
@@ -219,30 +221,6 @@ const TeacherSchedulePage = () => {
     void loadSchedule();
     void loadChangeRequests();
   }, [loadSchedule, loadChangeRequests]);
-
-  useEffect(() => {
-    if (initialized || entries.length === 0) {
-      return;
-    }
-
-    const variantWithEntries = WEEK_VARIANTS.find((variant) =>
-      entries.some((item) => item.weekType === variant)
-    );
-
-    if (variantWithEntries) {
-      setSelectedWeekType(variantWithEntries);
-      const days = entries
-        .filter((item) => item.weekType === variantWithEntries)
-        .map((item) => item.dayOfWeek);
-      if (days.length > 0) {
-        setSelectedDay(Math.min(...days));
-      }
-    } else {
-      setSelectedDay(entries[0]?.dayOfWeek ?? DAY_OPTIONS[0]?.value ?? 0);
-    }
-
-    setInitialized(true);
-  }, [entries, initialized]);
 
   const teacherId = user?.username;
 
@@ -275,6 +253,55 @@ const TeacherSchedulePage = () => {
     });
     return record;
   }, [lessons]);
+
+  useEffect(() => {
+    if (initialized) {
+      return;
+    }
+    if (lessons.length === 0) {
+      return;
+    }
+
+    const today = new Date();
+    const currentVariant = getWeekVariantForDate(today);
+    const currentDayIndex = getScheduleDayIndex(today);
+
+    let resolvedWeekType = currentVariant;
+    if (!lessons.some((lesson) => lesson.weekType === currentVariant)) {
+      const variantWithLessons = WEEK_VARIANTS.find((variant) =>
+        lessons.some((lesson) => lesson.weekType === variant)
+      );
+      if (variantWithLessons) {
+        resolvedWeekType = variantWithLessons;
+      }
+    }
+
+    const lessonsForWeek = lessons.filter((lesson) => lesson.weekType === resolvedWeekType);
+    let resolvedDay = lessons[0].dayOfWeek;
+
+    if (lessonsForWeek.length > 0) {
+      if (currentDayIndex !== null) {
+        const hasToday = lessonsForWeek.some((lesson) => lesson.dayOfWeek === currentDayIndex);
+        if (hasToday) {
+          resolvedDay = currentDayIndex;
+        } else {
+          resolvedDay = lessonsForWeek.reduce(
+            (min, lesson) => (lesson.dayOfWeek < min ? lesson.dayOfWeek : min),
+            lessonsForWeek[0].dayOfWeek
+          );
+        }
+      } else {
+        resolvedDay = lessonsForWeek.reduce(
+          (min, lesson) => (lesson.dayOfWeek < min ? lesson.dayOfWeek : min),
+          lessonsForWeek[0].dayOfWeek
+        );
+      }
+    }
+
+    setSelectedWeekType(resolvedWeekType);
+    setSelectedDay(resolvedDay);
+    setInitialized(true);
+  }, [initialized, lessons]);
 
   useEffect(() => {
     const weekLessons = lessonsByWeek[selectedWeekType] ?? [];
