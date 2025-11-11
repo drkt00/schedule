@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -22,6 +22,7 @@ import type {
 import { LESSON_TYPE_LABEL, TIME_SLOTS, WEEK_VARIANT_LABEL, WEEK_VARIANTS } from "../types";
 import ScheduleBoard from "../components/ScheduleBoard";
 import ScheduleForm from "../components/ScheduleForm";
+import ScheduleExportModal from "../components/ScheduleExportModal";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
 import { fetchGroups } from "../api/meta";
@@ -33,6 +34,11 @@ import {
   parseDateInputValue,
   toDateInputValue
 } from "../utils/dateHelpers";
+import {
+  generateSchedulePdf,
+  preloadPdfMake,
+  type SchedulePdfGroupData
+} from "../utils/pdfExport";
 
 const DAY_NAMES = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця"];
 
@@ -65,6 +71,12 @@ const ScheduleEditorPage = () => {
   const [isCopyingWeek, setIsCopyingWeek] = useState(false);
   const [viewDate, setViewDate] = useState<string>(() => toDateInputValue(new Date()));
   const [showDateField, setShowDateField] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<
+    { state: "idle" | "in-progress" | "done"; message: string } | null
+  >(null);
 
   const loadData = async (groupId?: string): Promise<boolean> => {
     setLoading(true);
@@ -261,6 +273,78 @@ const ScheduleEditorPage = () => {
     }
   };
 
+  const handleOpenExportModal = useCallback(() => {
+    setExportError(null);
+    setExportStatus(null);
+    setIsExportModalOpen(true);
+    void preloadPdfMake();
+  }, []);
+
+  const handleCloseExportModal = useCallback(() => {
+    if (isExportingPdf) {
+      return;
+    }
+    setIsExportModalOpen(false);
+    setExportError(null);
+  }, [isExportingPdf]);
+
+  const handleExportPdf = useCallback(
+    async ({
+      groupIds,
+      weekVariants
+    }: {
+      groupIds: string[];
+      weekVariants: WeekVariant[];
+    }) => {
+      const uniqueIds = Array.from(new Set(groupIds));
+      if (uniqueIds.length === 0) {
+        setExportError("Оберіть щонайменше одну групу для експорту.");
+        return;
+      }
+
+      setIsExportingPdf(true);
+      setExportError(null);
+      setExportStatus({ state: "in-progress", message: "Формуємо PDF…" });
+
+      try {
+        const groupNameMap = new Map(allGroups.map((group) => [group.code, group.displayName] as const));
+        const scheduleData: SchedulePdfGroupData[] = await Promise.all(
+          uniqueIds.map(async (groupId) => {
+            const entriesForGroup = await fetchSchedule(groupId);
+            return {
+              groupId,
+              groupName: groupNameMap.get(groupId),
+              entries: entriesForGroup
+            } satisfies SchedulePdfGroupData;
+          })
+        );
+
+        await generateSchedulePdf(scheduleData, {
+          weekVariants,
+          generatedAt: new Date(),
+          createdBy: user?.username ?? undefined
+        });
+
+        setExportStatus({ state: "done", message: "PDF успішно сформовано" });
+        setTimeout(() => {
+          setIsExportModalOpen(false);
+          setExportStatus(null);
+        }, 1500);
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Не вдалося сформувати PDF. Спробуйте ще раз.";
+        setExportError(message);
+        setExportStatus({ state: "done", message: "Не вдалося сформувати PDF" });
+        setTimeout(() => setExportStatus(null), 2000);
+      } finally {
+        setIsExportingPdf(false);
+      }
+    },
+    [allGroups, user?.username]
+  );
+
   const handleMove = async (
     id: number,
     dayOfWeek: number,
@@ -401,6 +485,15 @@ const ScheduleEditorPage = () => {
           )}
           {hasDeanAccess && (
             <button className="btn btn--secondary" onClick={() => navigate("/dean")}>Запити викладачів</button>
+          )}
+          {(hasAdminAccess || hasDeanAccess) && (
+            <button
+              className="btn btn--secondary"
+              onClick={handleOpenExportModal}
+              disabled={isExportingPdf}
+            >
+              Експорт у PDF
+            </button>
           )}
           <button
             className="btn btn--ghost"
@@ -664,6 +757,20 @@ const ScheduleEditorPage = () => {
         onRequestEditMode={handleReturnToEditMode}
         lockDayVariant={formIntent === "create" && showDateField}
       />
+      {(hasAdminAccess || hasDeanAccess) && (
+        <ScheduleExportModal
+          isOpen={isExportModalOpen}
+          onClose={handleCloseExportModal}
+          groups={allGroups}
+          isExporting={isExportingPdf}
+          errorMessage={exportError}
+          defaultSelectedGroupId={groupIdFilter || undefined}
+          progress={exportStatus}
+          onExport={({ groupIds, weekVariants }) => {
+            void handleExportPdf({ groupIds, weekVariants });
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -1653,6 +1653,150 @@ button {
   align-items: center;
 }
 
+.schedule-export-modal {
+  max-width: 640px;
+  width: 100%;
+}
+
+.schedule-export-modal .modal-form {
+  display: grid;
+  gap: 16px;
+}
+
+.schedule-export-helpers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #475569;
+  font-size: 14px;
+}
+
+.schedule-export-helpers__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.schedule-export-group-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px;
+  background-color: #ffffff;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.schedule-export-group-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.schedule-export-group-item:hover {
+  border-color: rgba(129, 140, 248, 0.6);
+  background-color: rgba(129, 140, 248, 0.08);
+}
+
+.schedule-export-group-item.is-selected {
+  border-color: rgba(99, 102, 241, 0.85);
+  background-color: rgba(99, 102, 241, 0.12);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.45);
+}
+
+.schedule-export-group-item:focus-visible {
+  outline: 2px solid rgba(99, 102, 241, 0.8);
+  outline-offset: 2px;
+}
+
+.schedule-export-group-code {
+  font-weight: 600;
+  color: #1f2933;
+}
+
+.schedule-export-group-name {
+  font-size: 13px;
+  color: #475569;
+}
+
+.schedule-export-empty {
+  margin: 0;
+  font-size: 14px;
+  color: #94a3b8;
+}
+
+.schedule-export-week-options {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 16px;
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.schedule-export-week-options legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+
+.schedule-export-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  background: #e2e8f0;
+  color: #1f2933;
+}
+
+.schedule-export-progress--idle {
+  background: #e2e8f0;
+  color: #1f2933;
+}
+
+.schedule-export-progress--active {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.schedule-export-progress--done {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.schedule-export-progress--error {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.schedule-export-progress__spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: schedule-export-spin 0.8s linear infinite;
+}
+
+@keyframes schedule-export-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .form-chip-group {
   display: flex;
   flex-wrap: wrap;
