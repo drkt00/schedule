@@ -34,11 +34,7 @@ import {
   parseDateInputValue,
   toDateInputValue
 } from "../utils/dateHelpers";
-import {
-  generateSchedulePdf,
-  preloadPdfMake,
-  type SchedulePdfGroupData
-} from "../utils/pdfExport";
+import { openSchedulePdf } from "../utils/pdfExport";
 
 const DAY_NAMES = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця"];
 
@@ -277,7 +273,6 @@ const ScheduleEditorPage = () => {
     setExportError(null);
     setExportStatus(null);
     setIsExportModalOpen(true);
-    void preloadPdfMake();
   }, []);
 
   const handleCloseExportModal = useCallback(() => {
@@ -289,14 +284,16 @@ const ScheduleEditorPage = () => {
   }, [isExportingPdf]);
 
   const handleExportPdf = useCallback(
-    async ({
+    ({
       groupIds,
       weekVariants
     }: {
       groupIds: string[];
       weekVariants: WeekVariant[];
     }) => {
-      const uniqueIds = Array.from(new Set(groupIds));
+      const uniqueIds = Array.from(
+        new Set(groupIds.map((value) => value.trim()).filter((value) => value.length > 0))
+      );
       if (uniqueIds.length === 0) {
         setExportError("Оберіть щонайменше одну групу для експорту.");
         return;
@@ -304,28 +301,11 @@ const ScheduleEditorPage = () => {
 
       setIsExportingPdf(true);
       setExportError(null);
-      setExportStatus({ state: "in-progress", message: "Формуємо PDF…" });
+      setExportStatus({ state: "in-progress", message: "Готуємо PDF…" });
 
       try {
-        const groupNameMap = new Map(allGroups.map((group) => [group.code, group.displayName] as const));
-        const scheduleData: SchedulePdfGroupData[] = await Promise.all(
-          uniqueIds.map(async (groupId) => {
-            const entriesForGroup = await fetchSchedule(groupId);
-            return {
-              groupId,
-              groupName: groupNameMap.get(groupId),
-              entries: entriesForGroup
-            } satisfies SchedulePdfGroupData;
-          })
-        );
-
-        await generateSchedulePdf(scheduleData, {
-          weekVariants,
-          generatedAt: new Date(),
-          createdBy: user?.username ?? undefined
-        });
-
-        setExportStatus({ state: "done", message: "PDF успішно сформовано" });
+        openSchedulePdf(uniqueIds, weekVariants);
+        setExportStatus({ state: "done", message: "PDF відкрито у новому вікні" });
         setTimeout(() => {
           setIsExportModalOpen(false);
           setExportStatus(null);
@@ -334,15 +314,15 @@ const ScheduleEditorPage = () => {
         const message =
           err instanceof Error
             ? err.message
-            : "Не вдалося сформувати PDF. Спробуйте ще раз.";
+            : "Не вдалося відкрити PDF. Спробуйте ще раз.";
         setExportError(message);
-        setExportStatus({ state: "done", message: "Не вдалося сформувати PDF" });
+        setExportStatus({ state: "done", message: "Не вдалося відкрити PDF" });
         setTimeout(() => setExportStatus(null), 2000);
       } finally {
         setIsExportingPdf(false);
       }
     },
-    [allGroups, user?.username]
+    [setIsExportModalOpen]
   );
 
   const handleMove = async (

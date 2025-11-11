@@ -1,4 +1,6 @@
 import { Response, Router } from "express";
+import PDFDocument from "pdfkit";
+import type PDFKit from "pdfkit";
 import { ParsedQs } from "qs";
 import { getDb } from "../db.js";
 import { authenticateToken, requireDeanOrAdmin, requireTeacherRole } from "../middleware/auth.js";
@@ -44,6 +46,19 @@ interface CopyWeekBody {
   groupId?: unknown;
   sourceWeekType?: unknown;
   targetWeekType?: unknown;
+}
+
+interface ScheduleExportQuery extends ParsedQs {
+  groupId?: string | string[];
+  groupIds?: string | string[];
+  weekVariant?: string | string[];
+  weekVariants?: string | string[];
+}
+
+interface SchedulePdfGroupData {
+  groupId: string;
+  groupName?: string | null;
+  entries: ScheduleEntry[];
 }
 
 type ChangeRequestRow = {
@@ -399,6 +414,70 @@ router.post(
     } catch (error) {
       console.error("Copy week error", error);
       return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.get(
+  "/export/pdf",
+  requireDeanOrAdmin,
+  async (
+    req: AuthenticatedRequest<unknown, Record<string, string>, ScheduleExportQuery>,
+    res: Response
+  ) => {
+    const groupIds = extractGroupIds(req.query.groupIds ?? req.query.groupId);
+    if (groupIds.length === 0) {
+      return res.status(400).json({ message: "Потрібно обрати щонайменше одну групу." });
+    }
+
+    const weekVariants = extractWeekVariants(req.query.weekVariants ?? req.query.weekVariant);
+
+    try {
+      const db = await getDb();
+      const groups: SchedulePdfGroupData[] = [];
+
+      for (const groupId of groupIds) {
+        const entriesRaw = await fetchScheduleEntriesForGroup(db, groupId);
+        const entries = entriesRaw.length > 0 ? await decorateScheduleEntries(db, entriesRaw) : [];
+        const meta = await db.get<{ displayName: string } | undefined>(
+          "SELECT displayName FROM academic_groups WHERE code = ?",
+          groupId
+        );
+
+        groups.push({
+          groupId,
+          groupName: meta?.displayName ?? null,
+          entries
+        });
+      }
+
+      if (groups.length === 0) {
+        return res.status(404).json({ message: "Не знайдено даних для експорту." });
+      }
+
+      const generatedAt = new Date();
+      const fileName = resolvePdfFileName(groups, generatedAt);
+      const createdBy = req.user?.username ?? undefined;
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="${fileName}"`);
+      res.setHeader("Cache-Control", "no-store, max-age=0");
+
+      const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });
+      doc.info.Title = "Витяг з розкладу";
+      if (createdBy) {
+        doc.info.Author = createdBy;
+      }
+
+      doc.pipe(res);
+      renderSchedulePdf(doc, groups, weekVariants, generatedAt, createdBy);
+      doc.end();
+    } catch (error) {
+      console.error("Schedule PDF export error", error);
+      if (!res.headersSent) {
+        return res.status(500).json({ message: "Не вдалося сформувати PDF." });
+      }
+      res.end();
     }
   }
 );
@@ -980,6 +1059,11 @@ router.post(
 
 const ALLOWED_TIME_SLOTS = new Set<string>(TIME_SLOTS);
 const ALLOWED_WEEK_VARIANTS = new Set<string>(WEEK_VARIANTS);
+const DAY_LABELS = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця"] as const;
+const WEEK_VARIANT_LABEL: Record<WeekVariant, string> = {
+  variant1: "1-й варіант",
+  variant2: "2-й варіант"
+};
 
 function resolveApplyMode(value: unknown): ScheduleApplyMode {
   if (typeof value === "string") {
@@ -1472,6 +1556,297 @@ function filterEntriesForSubgroup(entries: ScheduleEntry[], subgroupName: string
 
     return acc;
   }, []);
+}
+
+const MAX_EXPORT_GROUPS = 25;
+const CELL_PADDING = 8;
+const MIN_HEADER_ROW_HEIGHT = 28;
+const MIN_BODY_ROW_HEIGHT = 32;
+
+function extractGroupIds(value: string | string[] | undefined): string[] {
+  const values = Array.isArray(value) ? value : value ? [value] : [];
+  const flattened = values
+    .flatMap((item) => item.split(","))
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  const unique = Array.from(new Set(flattened));
+  return unique.slice(0, MAX_EXPORT_GROUPS);
+}
+
+function extractWeekVariants(value: string | string[] | undefined): WeekVariant[] {
+  const values = Array.isArray(value) ? value : value ? [value] : [];
+  const flattened = values
+    .flatMap((item) => item.split(","))
+    .map((item) => item.trim())
+    .filter((item) => ALLOWED_WEEK_VARIANTS.has(item));
+  const unique = Array.from(new Set(flattened)) as WeekVariant[];
+  return unique.length > 0 ? unique : [...WEEK_VARIANTS];
+}
+
+function resolvePdfFileName(groups: SchedulePdfGroupData[], generatedAt: Date): string {
+  const pad = (num: number) => num.toString().padStart(2, "0");
+  const year = generatedAt.getFullYear();
+  const month = pad(generatedAt.getMonth() + 1);
+  const day = pad(generatedAt.getDate());
+  const hour = pad(generatedAt.getHours());
+  const minute = pad(generatedAt.getMinutes());
+  const suffix = groups.length === 1 ? groups[0].groupId : `${groups.length}-groups`;
+  return `rozklad-${suffix}-${year}${month}${day}-${hour}${minute}.pdf`;
+}
+
+function renderSchedulePdf(
+  doc: PDFKit.PDFDocument,
+  groups: SchedulePdfGroupData[],
+  weekVariants: WeekVariant[],
+  generatedAt: Date,
+  createdBy?: string
+): void {
+  const metaParts = [`Створено: ${formatTimestamp(generatedAt)}`];
+  if (createdBy) {
+    metaParts.push(`Автор: ${createdBy}`);
+  }
+
+  doc.font("Helvetica-Bold").fontSize(18).fillColor("#111827").text("Витяг з розкладу");
+  doc
+    .font("Helvetica")
+    .fontSize(10)
+    .fillColor("#475569")
+    .text(metaParts.join(" • "));
+  doc.moveDown(0.8);
+
+  groups.forEach((group) => {
+    weekVariants.forEach((variant) => {
+      renderScheduleSection(doc, group, variant);
+    });
+  });
+
+  doc.moveDown(0.6);
+  doc
+    .font("Helvetica-Oblique")
+    .fontSize(9)
+    .fillColor("#64748b")
+    .text("Документ сформовано автоматично за даними редактора розкладу.");
+}
+
+function renderScheduleSection(
+  doc: PDFKit.PDFDocument,
+  group: SchedulePdfGroupData,
+  variant: WeekVariant
+): void {
+  const sectionTitle = group.groupName ? `${group.groupName} (${group.groupId})` : group.groupId;
+  const variantLabel = WEEK_VARIANT_LABEL[variant];
+  const columnWidths = computeColumnWidths(doc);
+  const bottomLimit = doc.page.height - doc.page.margins.bottom;
+  const matrix = buildScheduleMatrix(group.entries, variant);
+
+  if (doc.y + 60 > bottomLimit) {
+    doc.addPage({ layout: "landscape" });
+  }
+
+  doc.font("Helvetica-Bold").fontSize(14).fillColor("#111827").text(sectionTitle);
+  doc.font("Helvetica").fontSize(10).fillColor("#475569").text(`Тиждень: ${variantLabel}`);
+  doc.moveDown(0.3);
+
+  if (!matrix.hasContent) {
+    if (doc.y + 24 > bottomLimit) {
+      doc.addPage({ layout: "landscape" });
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(14)
+        .fillColor("#111827")
+        .text(sectionTitle);
+      doc.font("Helvetica").fontSize(10).fillColor("#475569").text(`Тиждень: ${variantLabel}`);
+      doc.moveDown(0.3);
+    }
+    doc.font("Helvetica").fontSize(10).fillColor("#94a3b8").text("Для обраного тижня відсутні заняття.");
+    doc.moveDown(0.8);
+    return;
+  }
+
+  const headerHeight = computeRowHeight(doc, columnWidths, matrix.headers, true);
+  if (doc.y + headerHeight > bottomLimit) {
+    doc.addPage({ layout: "landscape" });
+    doc.font("Helvetica-Bold").fontSize(14).fillColor("#111827").text(sectionTitle);
+    doc.font("Helvetica").fontSize(10).fillColor("#475569").text(`Тиждень: ${variantLabel}`);
+    doc.moveDown(0.3);
+  }
+
+  drawTableRow(doc, columnWidths, matrix.headers, headerHeight, true);
+
+  for (const row of matrix.rows) {
+    const rowHeight = computeRowHeight(doc, columnWidths, row, false);
+    if (doc.y + rowHeight > bottomLimit) {
+      doc.addPage({ layout: "landscape" });
+      doc.font("Helvetica-Bold").fontSize(14).fillColor("#111827").text(sectionTitle);
+      doc.font("Helvetica").fontSize(10).fillColor("#475569").text(`Тиждень: ${variantLabel}`);
+      doc.moveDown(0.3);
+      const repeatedHeaderHeight = computeRowHeight(doc, columnWidths, matrix.headers, true);
+      drawTableRow(doc, columnWidths, matrix.headers, repeatedHeaderHeight, true);
+    }
+    drawTableRow(doc, columnWidths, row, rowHeight, false);
+  }
+
+  doc.moveDown(0.8);
+}
+
+function computeColumnWidths(doc: PDFKit.PDFDocument): number[] {
+  const contentWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const timeColumnWidth = 72;
+  const dayColumnWidth = (contentWidth - timeColumnWidth) / DAY_LABELS.length;
+  return [timeColumnWidth, ...DAY_LABELS.map(() => dayColumnWidth)];
+}
+
+function computeRowHeight(
+  doc: PDFKit.PDFDocument,
+  widths: number[],
+  cells: string[],
+  isHeader: boolean
+): number {
+  doc.font(isHeader ? "Helvetica-Bold" : "Helvetica").fontSize(isHeader ? 11 : 10);
+  const heights = cells.map((cell, index) => {
+    const text = cell ?? "";
+    if (!text) {
+      return 0;
+    }
+    const availableWidth = widths[index] - CELL_PADDING * 2;
+    return doc.heightOfString(text, { width: availableWidth, align: "left" });
+  });
+
+  const intrinsicHeight = heights.length > 0 ? Math.max(...heights) : 0;
+  const withPadding = intrinsicHeight + CELL_PADDING * 2;
+  return Math.max(withPadding, isHeader ? MIN_HEADER_ROW_HEIGHT : MIN_BODY_ROW_HEIGHT);
+}
+
+function drawTableRow(
+  doc: PDFKit.PDFDocument,
+  widths: number[],
+  cells: string[],
+  rowHeight: number,
+  isHeader: boolean
+): void {
+  const baseY = doc.y;
+  let cursorX = doc.page.margins.left;
+
+  doc.save();
+  doc.lineWidth(0.5);
+
+  for (let index = 0; index < cells.length; index += 1) {
+    const width = widths[index];
+    const text = cells[index] ?? "";
+
+    doc.strokeColor("#cbd5e1");
+    doc.fillColor(isHeader ? "#e2e8f0" : "#ffffff");
+    doc.rect(cursorX, baseY, width, rowHeight).fillAndStroke();
+
+    doc
+      .fillColor("#1f2937")
+      .font(isHeader ? "Helvetica-Bold" : "Helvetica")
+      .fontSize(isHeader ? 11 : 10)
+      .text(text, cursorX + CELL_PADDING, baseY + CELL_PADDING, {
+        width: width - CELL_PADDING * 2,
+        height: rowHeight - CELL_PADDING * 2
+      });
+
+    cursorX += width;
+  }
+
+  doc.restore();
+  doc.y = baseY + rowHeight;
+  doc.x = doc.page.margins.left;
+}
+
+function buildScheduleMatrix(
+  entries: ScheduleEntry[],
+  variant: WeekVariant
+): { headers: string[]; rows: string[][]; hasContent: boolean } {
+  const filtered = entries.filter((entry) => entry.weekType === variant);
+  const headers = ["Час", ...DAY_LABELS];
+  const rows = TIME_SLOTS.map((slot) => {
+    const row: string[] = [slot];
+    for (let dayIndex = 0; dayIndex < DAY_LABELS.length; dayIndex += 1) {
+      const cellEntries = filtered.filter(
+        (entry) => entry.dayOfWeek === dayIndex && entry.timeSlot === slot
+      );
+      row.push(buildCellValue(cellEntries));
+    }
+    return row;
+  });
+
+  const hasContent = rows.some((row) => row.slice(1).some((cell) => cell && cell.trim().length > 0));
+  return { headers, rows, hasContent };
+}
+
+function formatTimestamp(value: Date): string {
+  return value.toLocaleString("uk-UA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function formatTeacherLabel(teacherId?: string | null, teacherName?: string | null): string {
+  if (!teacherId && !teacherName) {
+    return "";
+  }
+  if (teacherName && teacherId) {
+    return `${teacherName} (${teacherId})`;
+  }
+  return teacherName ?? teacherId ?? "";
+}
+
+function describeSubgroup(entry: ScheduleEntry, subgroup: ScheduleSubgroup): string {
+  if (subgroup.isActive === false) {
+    return "";
+  }
+  const labelPrefix = subgroup.name ? `${subgroup.name}: ` : "";
+  const subject = subgroup.subject || entry.subject;
+  const teacher = formatTeacherLabel(subgroup.teacherId, subgroup.teacherName);
+  const classroom = subgroup.classroom || entry.classroom;
+  const lessonType = subgroup.lessonType ? describeLessonType(subgroup.lessonType) : null;
+  const parts = [
+    lessonType ? `${subject} (${lessonType.toLowerCase()})` : subject,
+    teacher,
+    classroom ? `Ауд. ${classroom}` : ""
+  ].filter((part) => part && part.trim().length > 0);
+
+  if (parts.length === 0) {
+    return "";
+  }
+
+  return `${labelPrefix}${parts.join(" — ")}`;
+}
+
+function describeLesson(entry: ScheduleEntry): string {
+  const activeSubgroups = entry.subgroups?.filter((subgroup) => subgroup && subgroup.isActive !== false) ?? [];
+  if (activeSubgroups.length > 0) {
+    return activeSubgroups
+      .map((subgroup) => describeSubgroup(entry, subgroup))
+      .filter((line) => line.length > 0)
+      .join("\n");
+  }
+
+  const teacher = formatTeacherLabel(entry.teacherId, entry.teacherName);
+  const classroom = entry.classroom ? `Ауд. ${entry.classroom}` : "";
+  const lessonType = entry.lessonType ? describeLessonType(entry.lessonType) : null;
+  const baseSubject = lessonType ? `${entry.subject} (${lessonType.toLowerCase()})` : entry.subject;
+  const streamLabel = entry.isStreamLecture ? "Потік" : "";
+  const parts = [streamLabel, baseSubject, teacher, classroom]
+    .filter((part) => part && part.trim().length > 0)
+    .map((part) => part.trim());
+  return parts.join("\n");
+}
+
+function describeLessonType(value: LessonType): string {
+  return value === "lecture" ? "Лекція" : "Семінар";
+}
+
+function buildCellValue(entries: ScheduleEntry[]): string {
+  if (entries.length === 0) {
+    return "";
+  }
+  return entries.map(describeLesson).filter((value) => value.length > 0).join("\n\n");
 }
 
 function matchEntryForTeacher(entry: ScheduleEntry, teacherId: string): ScheduleEntry | null {
