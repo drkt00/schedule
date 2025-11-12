@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -22,7 +22,6 @@ import type {
 import { LESSON_TYPE_LABEL, TIME_SLOTS, WEEK_VARIANT_LABEL, WEEK_VARIANTS } from "../types";
 import ScheduleBoard from "../components/ScheduleBoard";
 import ScheduleForm from "../components/ScheduleForm";
-import ScheduleExportModal from "../components/ScheduleExportModal";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
 import { fetchGroups } from "../api/meta";
@@ -34,7 +33,6 @@ import {
   parseDateInputValue,
   toDateInputValue
 } from "../utils/dateHelpers";
-import { openSchedulePdf } from "../utils/pdfExport";
 
 const DAY_NAMES = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця"];
 
@@ -67,12 +65,7 @@ const ScheduleEditorPage = () => {
   const [isCopyingWeek, setIsCopyingWeek] = useState(false);
   const [viewDate, setViewDate] = useState<string>(() => toDateInputValue(new Date()));
   const [showDateField, setShowDateField] = useState(false);
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [exportStatus, setExportStatus] = useState<
-    { state: "idle" | "in-progress" | "done"; message: string } | null
-  >(null);
+  const [isDayViewCollapsed, setIsDayViewCollapsed] = useState(false);
 
   const loadData = async (groupId?: string): Promise<boolean> => {
     setLoading(true);
@@ -269,62 +262,6 @@ const ScheduleEditorPage = () => {
     }
   };
 
-  const handleOpenExportModal = useCallback(() => {
-    setExportError(null);
-    setExportStatus(null);
-    setIsExportModalOpen(true);
-  }, []);
-
-  const handleCloseExportModal = useCallback(() => {
-    if (isExportingPdf) {
-      return;
-    }
-    setIsExportModalOpen(false);
-    setExportError(null);
-  }, [isExportingPdf]);
-
-  const handleExportPdf = useCallback(
-    async ({
-      groupIds,
-      weekVariants
-    }: {
-      groupIds: string[];
-      weekVariants: WeekVariant[];
-    }) => {
-      const uniqueIds = Array.from(
-        new Set(groupIds.map((value) => value.trim()).filter((value) => value.length > 0))
-      );
-      if (uniqueIds.length === 0) {
-        setExportError("Оберіть щонайменше одну групу для експорту.");
-        return;
-      }
-
-      setIsExportingPdf(true);
-      setExportError(null);
-      setExportStatus({ state: "in-progress", message: "Готуємо PDF…" });
-
-      try {
-        await openSchedulePdf(uniqueIds, weekVariants);
-        setExportStatus({ state: "done", message: "Завантаження PDF розпочато" });
-        setTimeout(() => {
-          setIsExportModalOpen(false);
-          setExportStatus(null);
-        }, 1500);
-      } catch (err: unknown) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : "Не вдалося завантажити PDF. Спробуйте ще раз.";
-        setExportError(message);
-        setExportStatus({ state: "done", message: "Не вдалося завантажити PDF" });
-        setTimeout(() => setExportStatus(null), 2000);
-      } finally {
-        setIsExportingPdf(false);
-      }
-    },
-    [setIsExportModalOpen]
-  );
-
   const handleMove = async (
     id: number,
     dayOfWeek: number,
@@ -465,15 +402,6 @@ const ScheduleEditorPage = () => {
           )}
           {hasDeanAccess && (
             <button className="btn btn--secondary" onClick={() => navigate("/dean")}>Запити викладачів</button>
-          )}
-          {(hasAdminAccess || hasDeanAccess) && (
-            <button
-              className="btn btn--secondary"
-              onClick={handleOpenExportModal}
-              disabled={isExportingPdf}
-            >
-              Експорт у PDF
-            </button>
           )}
           <button
             className="btn btn--ghost"
@@ -623,9 +551,19 @@ const ScheduleEditorPage = () => {
               <span className="day-view__meta-text">Вкажіть коректну дату.</span>
             )}
           </div>
+          <div className="day-view__actions">
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={() => setIsDayViewCollapsed((prev) => !prev)}
+            >
+              {isDayViewCollapsed ? "Показати розклад" : "Сховати розклад"}
+            </button>
+          </div>
         </div>
 
-        <div className="day-view__body">
+        {!isDayViewCollapsed && (
+          <div className="day-view__body">
           {isWeekendSelected ? (
             <p className="day-view__message">Розклад доступний для дат з понеділка по п'ятницю.</p>
           ) : sortedEntriesForSelectedDate.length > 0 ? (
@@ -697,7 +635,8 @@ const ScheduleEditorPage = () => {
           ) : (
             <p className="day-view__message">На цю дату ще немає занять.</p>
           )}
-        </div>
+          </div>
+        )}
       </section>
 
       <DndProvider backend={HTML5Backend}>
@@ -737,20 +676,6 @@ const ScheduleEditorPage = () => {
         onRequestEditMode={handleReturnToEditMode}
         lockDayVariant={formIntent === "create" && showDateField}
       />
-      {(hasAdminAccess || hasDeanAccess) && (
-        <ScheduleExportModal
-          isOpen={isExportModalOpen}
-          onClose={handleCloseExportModal}
-          groups={allGroups}
-          isExporting={isExportingPdf}
-          errorMessage={exportError}
-          defaultSelectedGroupId={groupIdFilter || undefined}
-          progress={exportStatus}
-          onExport={({ groupIds, weekVariants }) => {
-            void handleExportPdf({ groupIds, weekVariants });
-          }}
-        />
-      )}
     </div>
   );
 };
