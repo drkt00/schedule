@@ -459,8 +459,8 @@ router.get(
       const fileName = resolvePdfFileName(groups, generatedAt);
       const createdBy = req.user?.username ?? undefined;
 
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `inline; filename="${fileName}"`);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       res.setHeader("Cache-Control", "no-store, max-age=0");
 
       const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });

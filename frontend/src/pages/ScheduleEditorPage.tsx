@@ -305,7 +305,7 @@ const ScheduleEditorPage = () => {
 
       try {
         await openSchedulePdf(uniqueIds, weekVariants);
-        setExportStatus({ state: "done", message: "PDF відкрито у новому вікні" });
+        setExportStatus({ state: "done", message: "Завантаження PDF розпочато" });
         setTimeout(() => {
           setIsExportModalOpen(false);
           setExportStatus(null);
@@ -314,9 +314,9 @@ const ScheduleEditorPage = () => {
         const message =
           err instanceof Error
             ? err.message
-            : "Не вдалося відкрити PDF. Спробуйте ще раз.";
+            : "Не вдалося завантажити PDF. Спробуйте ще раз.";
         setExportError(message);
-        setExportStatus({ state: "done", message: "Не вдалося відкрити PDF" });
+        setExportStatus({ state: "done", message: "Не вдалося завантажити PDF" });
         setTimeout(() => setExportStatus(null), 2000);
       } finally {
         setIsExportingPdf(false);

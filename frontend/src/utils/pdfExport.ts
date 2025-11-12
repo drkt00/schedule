@@ -26,29 +26,22 @@ export const openSchedulePdf = async (
 
   ensureTokenAvailable();
 
-  const popup = window.open("", "_blank", "noopener");
-  if (!popup) {
-    throw new Error(
-      "Браузер заблокував відкриття PDF. Дозвольте спливаючі вікна та спробуйте ще раз."
-    );
-  }
-
   try {
     const response = await api.get<Blob>(requestPath, {
       responseType: "blob"
     });
 
     const blob = response.data;
-    const blobUrl = URL.createObjectURL(blob);
-    popup.location.href = blobUrl;
-    popup.focus?.();
+    const disposition = response.headers["content-disposition"];
+    const fileName = disposition ? extractFileName(disposition) : buildFallbackFileName();
 
-    // Clean up the temporary object URL after the PDF loads.
+    const blobUrl = URL.createObjectURL(blob);
+    triggerDownload(blobUrl, fileName);
+
     setTimeout(() => {
       URL.revokeObjectURL(blobUrl);
     }, 120_000);
   } catch (error) {
-    popup.close();
     throw new Error(resolveErrorMessage(error));
   }
 };
@@ -66,6 +59,50 @@ const ensureTokenAvailable = () => {
   if (!token) {
     throw new Error("Сесію завершено. Увійдіть знову, щоб експортувати PDF.");
   }
+};
+
+const triggerDownload = (blobUrl: string, fileName: string) => {
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = fileName;
+  link.rel = "noopener";
+  link.style.display = "none";
+
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+const extractFileName = (disposition: string): string => {
+  const match = /filename\*=UTF-8''(?<utfName>[^;]+)|filename="?(?<name>[^";]+)"?/i.exec(disposition);
+  if (!match) {
+    return buildFallbackFileName();
+  }
+
+  const utfName = match.groups?.utfName;
+  if (utfName) {
+    try {
+      return decodeURIComponent(utfName);
+    } catch (error) {
+      console.warn("Failed to decode UTF filename", error);
+    }
+  }
+
+  const asciiName = match.groups?.name;
+  if (asciiName) {
+    return asciiName.trim();
+  }
+
+  return buildFallbackFileName();
+};
+
+const buildFallbackFileName = () => {
+  const now = new Date();
+  const pad = (value: number) => value.toString().padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
+    now.getHours()
+  )}${pad(now.getMinutes())}`;
+  return `rozklad-${stamp}.pdf`;
 };
 
 const resolveErrorMessage = (error: unknown): string => {
