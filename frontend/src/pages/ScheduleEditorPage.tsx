@@ -284,7 +284,7 @@ const ScheduleEditorPage = () => {
   }, [isExportingPdf]);
 
   const handleExportPdf = useCallback(
-    ({
+    async ({
       groupIds,
       weekVariants
     }: {
@@ -304,7 +304,7 @@ const ScheduleEditorPage = () => {
       setExportStatus({ state: "in-progress", message: "Готуємо PDF…" });
 
       try {
-        openSchedulePdf(uniqueIds, weekVariants);
+        await openSchedulePdf(uniqueIds, weekVariants);
         setExportStatus({ state: "done", message: "PDF відкрито у новому вікні" });
         setTimeout(() => {
           setIsExportModalOpen(false);
