@@ -8,8 +8,36 @@ import type {
   LessonType,
   Subject,
   User,
-  Role
+  Role,
+  WeekVariant
 } from "../types";
+
+export interface AdminOverviewAnalytics {
+  activeSessions: number;
+  usersWithActiveSessions: number;
+  totalScheduleEntries: number;
+  scheduleByWeekType: Array<{ weekType: WeekVariant; count: number }>;
+  scheduleByDayOfWeek: Array<{ dayOfWeek: number; count: number }>;
+  changeRequests: {
+    total: number;
+    pending: number;
+    approved: number;
+    rejected: number;
+  };
+  estimatedTimeSavedMinutes: number;
+  estimatedTimeSavedHours: number;
+  studentsInSystem: number;
+  teachersInSystem: number;
+  averageScheduleLoadMs: number;
+  uptimePercentage: number;
+  paperSavedSheets: number;
+  adminUpdateTimeSavedMinutes: number;
+  autoResolvedIncidents: number;
+  averageChangePublishMinutes: number;
+  conflictReductionPercent: number;
+  updatePropagationSeconds: number;
+  peakActivity: Array<{ hour: string; count: number }>;
+}
 
 export interface AdminOverview {
   subjects: Array<AdminSubject>;
@@ -18,6 +46,7 @@ export interface AdminOverview {
   deans: Array<User>;
   teachers: Array<User>;
   students: Array<User>;
+  analytics: AdminOverviewAnalytics;
 }
 
 export interface CreateUserPayload {

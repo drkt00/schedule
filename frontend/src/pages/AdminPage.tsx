@@ -42,6 +42,7 @@ import {
 } from "../types";
 import { useAuthStore, isAdmin } from "../store/authStore";
 import { logoutSession } from "../api/auth";
+import AdminAnalytics from "../components/AdminAnalytics";
 
 const TABS = [
   { key: "subjects", label: "Предмети" },
@@ -51,7 +52,8 @@ const TABS = [
   { key: "teachers", label: "Викладачі" },
   { key: "students", label: "Студенти" },
   { key: "changeRequests", label: "Запити викладачів" },
-  { key: "logs", label: "Журнал дій" }
+  { key: "logs", label: "Журнал дій" },
+  { key: "analytics", label: "Аналітика" }
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -124,7 +126,8 @@ const SEARCH_PLACEHOLDERS: Record<TabKey, string> = {
   teachers: "Пошук викладача чи ролі",
   students: "Пошук студента, ролі чи групи",
   changeRequests: "Пошук у запитах на зміни",
-  logs: "Пошук у журналі"
+  logs: "Пошук у журналі",
+  analytics: ""
 };
 
 const DAY_LABELS = [
@@ -219,11 +222,13 @@ const AdminPage = () => {
     teachers: "",
     students: "",
     changeRequests: "",
-    logs: ""
+    logs: "",
+    analytics: ""
   });
 
   const hasAdminAccess = isAdmin(user?.role);
   const currentSearch = searchQueries[activeTab] ?? "";
+  const showSearch = activeTab !== "analytics";
 
   useEffect(() => {
     if (user && !hasAdminAccess) {
@@ -1769,6 +1774,8 @@ const AdminPage = () => {
     }
 
     switch (activeTab) {
+      case "analytics":
+        return <AdminAnalytics overview={overview} />;
       case "subjects":
         return renderSubjectsTab(currentSearch);
       case "groups":
@@ -1826,19 +1833,21 @@ const AdminPage = () => {
       {error && <p className="error-message">{error}</p>}
       {status && <p className="status-message">{status}</p>}
 
-      <div className="admin-search">
-        <input
-          type="search"
-          placeholder={SEARCH_PLACEHOLDERS[activeTab]}
-          value={currentSearch}
-          onChange={(event) => handleSearchChange(event.target.value)}
-        />
-        {currentSearch && (
-          <button type="button" className="secondary" onClick={() => handleSearchChange("")}>
-            Очистити
-          </button>
-        )}
-      </div>
+      {showSearch && (
+        <div className="admin-search">
+          <input
+            type="search"
+            placeholder={SEARCH_PLACEHOLDERS[activeTab]}
+            value={currentSearch}
+            onChange={(event) => handleSearchChange(event.target.value)}
+          />
+          {currentSearch && (
+            <button type="button" className="secondary" onClick={() => handleSearchChange("")}>
+              Очистити
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="admin-content">{renderActiveTab()}</div>
 

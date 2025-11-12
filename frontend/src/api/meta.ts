@@ -1,8 +1,15 @@
 import api from "./client";
 import type { AcademicGroup, Subject, TeacherSummary } from "../types";
 
-export const fetchGroups = async () => {
-  const { data } = await api.get<AcademicGroup[]>("/meta/groups");
+export const fetchGroups = async (limit = 200) => {
+  const { data } = await api.get<AcademicGroup[]>("/meta/groups", { params: { limit } });
+  return data;
+};
+
+export const searchGroups = async (query: string, limit = 25) => {
+  const trimmed = query.trim();
+  const params = trimmed.length > 0 ? { q: trimmed, limit } : { limit };
+  const { data } = await api.get<AcademicGroup[]>("/meta/groups", { params });
   return data;
 };
 

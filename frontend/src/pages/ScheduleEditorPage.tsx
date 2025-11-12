@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, FocusEvent } from "react";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -24,7 +25,7 @@ import ScheduleBoard from "../components/ScheduleBoard";
 import ScheduleForm from "../components/ScheduleForm";
 import { parseApiError } from "../utils/apiErrors";
 import { describeScheduleConflict } from "../utils/conflicts";
-import { fetchGroups } from "../api/meta";
+import { fetchGroups, searchGroups } from "../api/meta";
 import AppLogo from "../components/AppLogo";
 import { logoutSession } from "../api/auth";
 import {
@@ -66,6 +67,11 @@ const ScheduleEditorPage = () => {
   const [viewDate, setViewDate] = useState<string>(() => toDateInputValue(new Date()));
   const [showDateField, setShowDateField] = useState(false);
   const [isDayViewCollapsed, setIsDayViewCollapsed] = useState(false);
+  const [groupSuggestions, setGroupSuggestions] = useState<AcademicGroup[]>([]);
+  const [isGroupDropdownOpen, setIsGroupDropdownOpen] = useState(false);
+  const [isGroupSearching, setIsGroupSearching] = useState(false);
+  const [groupSearchError, setGroupSearchError] = useState<string | null>(null);
+  const groupDropdownBlurTimeout = useRef<number | null>(null);
 
   const loadData = async (groupId?: string): Promise<boolean> => {
     setLoading(true);
@@ -151,6 +157,44 @@ const ScheduleEditorPage = () => {
   }, [viewDateInfo]);
 
   const isWeekendSelected = Boolean(viewDateInfo && viewDateInfo.dayIndex === null);
+
+  useEffect(() => {
+    let isCancelled = false;
+    const debounceId = window.setTimeout(async () => {
+      setIsGroupSearching(true);
+      setGroupSearchError(null);
+      try {
+        const trimmed = groupIdFilter.trim();
+        const results = await searchGroups(trimmed, trimmed.length > 0 ? 25 : 100);
+        if (!isCancelled) {
+          setGroupSuggestions(results);
+        }
+      } catch (err: unknown) {
+        if (!isCancelled) {
+          const { message } = parseApiError(err, "Не вдалося завантажити список груп");
+          setGroupSearchError(message);
+          setGroupSuggestions([]);
+        }
+      } finally {
+        if (!isCancelled) {
+          setIsGroupSearching(false);
+        }
+      }
+    }, 200);
+
+    return () => {
+      isCancelled = true;
+      window.clearTimeout(debounceId);
+    };
+  }, [groupIdFilter]);
+
+  useEffect(() => {
+    return () => {
+      if (groupDropdownBlurTimeout.current !== null) {
+        window.clearTimeout(groupDropdownBlurTimeout.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     void loadData(groupIdFilter || undefined);
@@ -247,6 +291,46 @@ const ScheduleEditorPage = () => {
     setFormError(null);
     setConflicts(null);
     setShowDateField(false);
+  };
+
+  const handleGroupInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setGroupIdFilter(event.target.value);
+    setIsGroupDropdownOpen(true);
+  };
+
+  const handleGroupInputFocus = (_event: FocusEvent<HTMLInputElement>) => {
+    if (groupDropdownBlurTimeout.current !== null) {
+      window.clearTimeout(groupDropdownBlurTimeout.current);
+      groupDropdownBlurTimeout.current = null;
+    }
+    setIsGroupDropdownOpen(true);
+  };
+
+  const handleGroupInputBlur = (_event: FocusEvent<HTMLInputElement>) => {
+    if (groupDropdownBlurTimeout.current !== null) {
+      window.clearTimeout(groupDropdownBlurTimeout.current);
+    }
+    groupDropdownBlurTimeout.current = window.setTimeout(() => {
+      setIsGroupDropdownOpen(false);
+    }, 120);
+  };
+
+  const handleGroupOptionSelect = (group: AcademicGroup) => {
+    if (groupDropdownBlurTimeout.current !== null) {
+      window.clearTimeout(groupDropdownBlurTimeout.current);
+      groupDropdownBlurTimeout.current = null;
+    }
+    setGroupIdFilter(group.code);
+    setIsGroupDropdownOpen(false);
+  };
+
+  const handleGroupLoadClick = () => {
+    if (groupDropdownBlurTimeout.current !== null) {
+      window.clearTimeout(groupDropdownBlurTimeout.current);
+      groupDropdownBlurTimeout.current = null;
+    }
+    setIsGroupDropdownOpen(false);
+    void loadData(groupIdFilter || undefined);
   };
 
 
@@ -386,6 +470,17 @@ const ScheduleEditorPage = () => {
     navigate("/");
   };
 
+  const trimmedGroupId = groupIdFilter.trim();
+  const defaultWeekTypeForForm = useMemo<WeekVariant | undefined>(() => {
+    if (!trimmedGroupId) {
+      return undefined;
+    }
+    if (selectedWeekType !== "all") {
+      return selectedWeekType;
+    }
+    return viewDateInfo?.weekType ?? WEEK_VARIANTS[0];
+  }, [trimmedGroupId, selectedWeekType, viewDateInfo]);
+
   return (
     <div className="editor-page">
       <header className="editor-header">
@@ -417,16 +512,49 @@ const ScheduleEditorPage = () => {
           <div className="control-field">
             <label>
               Група
-              <input
-                type="text"
-                value={groupIdFilter}
-                onChange={(event) => setGroupIdFilter(event.target.value)}
-                placeholder="Наприклад, МН-3"
-              />
+              <div className="group-select">
+                <input
+                  type="text"
+                  className="group-select__input"
+                  value={groupIdFilter}
+                  onChange={handleGroupInputChange}
+                  onFocus={handleGroupInputFocus}
+                  onBlur={handleGroupInputBlur}
+                  placeholder="Наприклад, МН-3"
+                  autoComplete="off"
+                />
+                {isGroupSearching && <span className="group-select__spinner" aria-hidden="true" />}
+                {isGroupDropdownOpen && (
+                  <div className="group-select__dropdown" role="listbox">
+                    {isGroupSearching ? (
+                      <div className="group-select__message">Завантаження…</div>
+                    ) : groupSearchError ? (
+                      <div className="group-select__message group-select__message--error">
+                        {groupSearchError}
+                      </div>
+                    ) : groupSuggestions.length === 0 ? (
+                      <div className="group-select__message">Груп не знайдено</div>
+                    ) : (
+                      groupSuggestions.map((group) => (
+                        <button
+                          type="button"
+                          key={group.code}
+                          className="group-select__option"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => handleGroupOptionSelect(group)}
+                        >
+                          <span className="group-select__option-code">{group.code}</span>
+                          <span className="group-select__option-name">{group.displayName}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
             </label>
             <button
               className="btn btn--secondary"
-              onClick={() => void loadData(groupIdFilter || undefined)}
+              onClick={handleGroupLoadClick}
             >
               Завантажити
             </button>
@@ -675,6 +803,8 @@ const ScheduleEditorPage = () => {
         onRequestCopyMode={handleConvertToCopyMode}
         onRequestEditMode={handleReturnToEditMode}
         lockDayVariant={formIntent === "create" && showDateField}
+        defaultGroupId={trimmedGroupId || undefined}
+        defaultWeekType={defaultWeekTypeForForm ?? null}
       />
     </div>
   );

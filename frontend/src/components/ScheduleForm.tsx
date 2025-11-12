@@ -56,6 +56,8 @@ interface ScheduleFormProps {
   onRequestCopyMode?: () => void;
   onRequestEditMode?: () => void;
   lockDayVariant?: boolean;
+  defaultGroupId?: string;
+  defaultWeekType?: WeekVariant | null;
 }
 
 const dayOptions = [
@@ -276,7 +278,9 @@ const ScheduleForm = ({
   showDateInput,
   onRequestCopyMode,
   onRequestEditMode,
-  lockDayVariant
+  lockDayVariant,
+  defaultGroupId,
+  defaultWeekType
 }: ScheduleFormProps) => {
   const resolvedAllGroups = allGroups ?? [];
   const resolvedIntent = intent ?? (initialData ? "edit" : "create");
@@ -560,15 +564,6 @@ const ScheduleForm = ({
           next.classroom = suggestion.classroom;
         }
 
-        const hasCustomSubgroups = Array.isArray(prev.subgroups) && prev.subgroups.length > 0;
-        if (
-          !hasCustomSubgroups &&
-          suggestion.lessonType &&
-          (prev.lessonType === defaultState.lessonType || isBlank(prev.subject))
-        ) {
-          next.lessonType = suggestion.lessonType;
-        }
-
         if (
           normalizedSubgroups &&
           (!Array.isArray(prev.subgroups) || prev.subgroups.length === 0)
@@ -616,8 +611,7 @@ const ScheduleForm = ({
 
       setFormState((prev) => ({
         ...prev,
-        subject: value,
-        ...(defaultType ? { lessonType: defaultType } : {})
+        subject: value
       }));
 
       void autoSuggestTeacher(formState.groupId, value);
@@ -696,7 +690,11 @@ const ScheduleForm = ({
       setDateError(null);
       queueTeacherFetch(rest.teacherId ?? "");
     } else {
-      setFormState({ ...defaultState });
+      setFormState({
+        ...defaultState,
+        groupId: defaultGroupId ?? defaultState.groupId,
+        weekType: defaultWeekType ?? defaultState.weekType
+      });
       setIsSplit(false);
       setAllowOverlap(false);
       setIsStreamLecture(false);
@@ -704,7 +702,7 @@ const ScheduleForm = ({
       setDateError(null);
       queueTeacherFetch("");
     }
-  }, [initialData, queueTeacherFetch]);
+  }, [initialData, defaultGroupId, defaultWeekType, queueTeacherFetch]);
 
   useEffect(() => {
     if (!isOpen || initialData || resolvedIntent === "edit") {
@@ -1058,23 +1056,9 @@ const ScheduleForm = ({
         return prev;
       }
 
-      let appliedSubjectLessonType: LessonType | undefined;
-      const nextSubgroups = prev.subgroups.map((item, itemIndex) => {
-        if (itemIndex !== index) {
-          return item;
-        }
-        const updated: ScheduleSubgroupFormState = { ...item, [key]: nextValue };
-        if (key === "subject") {
-          const defaultType = resolveSubjectLessonType(value as string);
-          if (defaultType) {
-            updated.lessonType = defaultType;
-            if (itemIndex === 0) {
-              appliedSubjectLessonType = defaultType;
-            }
-          }
-        }
-        return updated;
-      });
+      const nextSubgroups = prev.subgroups.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, [key]: nextValue } : item
+      );
 
       const baseUpdates: Partial<SchedulePayload> = {};
       if (index === 0) {
@@ -1082,7 +1066,6 @@ const ScheduleForm = ({
         if (key === "teacherId") baseUpdates.teacherId = nextValue as string;
         if (key === "classroom") baseUpdates.classroom = value as string;
         if (key === "lessonType") baseUpdates.lessonType = value as LessonType;
-        if (appliedSubjectLessonType) baseUpdates.lessonType = appliedSubjectLessonType;
       }
 
       return {
