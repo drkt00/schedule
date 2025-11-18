@@ -4,7 +4,8 @@ import { Role, User } from "../types";
 
 const normalizeUser = (user: User): User => ({
   ...user,
-  mustChangePassword: Boolean(user.mustChangePassword)
+  mustChangePassword: Boolean(user.mustChangePassword),
+  isGuest: Boolean(user.isGuest)
 });
 
 interface AuthState {

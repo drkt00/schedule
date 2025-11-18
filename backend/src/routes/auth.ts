@@ -6,6 +6,14 @@ import { getDb } from "../db.js";
 import { AuthenticatedRequest, AuthenticatedUser } from "../types.js";
 import { authenticateToken } from "../middleware/auth.js";
 import { recordAuditLog } from "../utils/audit.js";
+import {
+  createGuestAccount,
+  getGuestById,
+  getGuestBySessionHash,
+  removeGuestSessionByHash,
+  updateGuestProfile as updateGuestAccount,
+  updateGuestSessionToken
+} from "../guestSessions.js";
 import type { Database } from "sqlite";
 
 const router = Router();
@@ -157,6 +165,10 @@ interface LoginBody {
   password: string;
 }
 
+interface GuestLoginBody {
+  groupId?: unknown;
+}
+
 interface ChangePasswordBody {
   currentPassword: string;
   newPassword: string;
@@ -176,6 +188,7 @@ interface LogoutBody {
 }
 
 const DEFAULT_REGISTER_ROLE = "student";
+const GUEST_ROLE = "student";
 
 router.post("/register", async (req: Request<unknown, unknown, RegisterBody>, res: Response) => {
   const { username, password } = req.body;
@@ -252,7 +265,8 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
       role: user.role,
       groupId: user.groupId,
       fullName: user.fullName ?? null,
-      mustChangePassword: Boolean(user.mustChangePassword)
+      mustChangePassword: Boolean(user.mustChangePassword),
+      isGuest: false
     };
 
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
@@ -272,12 +286,70 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
   }
 });
 
+router.post("/guest", async (req: Request<unknown, unknown, GuestLoginBody>, res: Response) => {
+  const rawGroupId = req.body?.groupId;
+  let normalizedGroupId: string | null = null;
+
+  if (rawGroupId !== undefined && rawGroupId !== null) {
+    if (typeof rawGroupId !== "string") {
+      return res.status(400).json({ message: "Некоректне значення групи" });
+    }
+    const trimmed = rawGroupId.trim();
+    if (trimmed.length === 0) {
+      return res.status(400).json({ message: "Група не може бути порожньою" });
+    }
+    normalizedGroupId = trimmed;
+  }
+
+  try {
+    if (normalizedGroupId) {
+      const db = await getDb();
+      const exists = await db.get(
+        `SELECT code FROM academic_groups WHERE code = ?`,
+        normalizedGroupId
+      );
+      if (!exists) {
+        return res.status(400).json({ message: "Такої групи не існує" });
+      }
+    }
+
+    const token = generateSessionToken();
+    const guest = createGuestAccount(token.hash, token.expiresAt, normalizedGroupId);
+
+    const payload: AuthenticatedUser = {
+      id: guest.id,
+      username: guest.username,
+      role: GUEST_ROLE,
+      groupId: guest.groupId,
+      fullName: guest.fullName,
+      mustChangePassword: false,
+      isGuest: true
+    };
+
+    const jwtToken = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+
+    return res.json({
+      token: jwtToken,
+      user: payload,
+      sessionToken: token.raw,
+      sessionExpiresAt: token.expiresAt
+    });
+  } catch (error) {
+    console.error("Guest login error", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+});
+
 router.post(
   "/change-password",
   authenticateToken,
   async (req: AuthenticatedRequest<ChangePasswordBody>, res: Response) => {
     if (!req.user) {
       return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    if (req.user.isGuest) {
+      return res.status(403).json({ message: "Гостьовий акаунт не підтримує зміну пароля" });
     }
 
     const currentPassword = req.body?.currentPassword ?? "";
@@ -320,7 +392,8 @@ router.post(
         role: existing.role,
         groupId: existing.groupId,
         fullName: existing.fullName ?? null,
-        mustChangePassword: false
+        mustChangePassword: false,
+        isGuest: false
       };
 
       const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
@@ -354,6 +427,38 @@ router.post(
     }
 
     try {
+      const tokenHash = hashSessionToken(sessionToken);
+      const guest = getGuestBySessionHash(tokenHash);
+      if (guest) {
+        const expiresAt = Date.parse(guest.sessionExpiresAt);
+        if (Number.isNaN(expiresAt) || expiresAt <= Date.now()) {
+          removeGuestSessionByHash(tokenHash);
+          return res.status(401).json({ message: "Сесію завершено" });
+        }
+
+        const nextToken = generateSessionToken();
+        updateGuestSessionToken(guest.id, nextToken.hash, nextToken.expiresAt);
+
+        const payload: AuthenticatedUser = {
+          id: guest.id,
+          username: guest.username,
+          role: GUEST_ROLE,
+          groupId: guest.groupId,
+          fullName: guest.fullName,
+          mustChangePassword: false,
+          isGuest: true
+        };
+
+        const jwtToken = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+
+        return res.json({
+          token: jwtToken,
+          user: payload,
+          sessionToken: nextToken.raw,
+          sessionExpiresAt: nextToken.expiresAt
+        });
+      }
+
       const db = await getDb();
       await pruneExpiredSessions(db);
       const session = await findSessionByToken(db, sessionToken);
@@ -384,7 +489,8 @@ router.post(
         role: user.role,
         groupId: user.groupId,
         fullName: user.fullName ?? null,
-        mustChangePassword: Boolean(user.mustChangePassword)
+        mustChangePassword: Boolean(user.mustChangePassword),
+        isGuest: false
       };
 
       const token = jwt.sign(payload, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
@@ -415,6 +521,12 @@ router.post(
     }
 
     try {
+      const tokenHash = hashSessionToken(sessionToken);
+      const removedGuest = removeGuestSessionByHash(tokenHash);
+      if (removedGuest) {
+        return res.status(204).send();
+      }
+
       const db = await getDb();
       await deleteSessionByToken(db, sessionToken);
     } catch (error) {
@@ -435,6 +547,77 @@ router.patch(
     }
 
     const { fullName, groupId } = req.body ?? {};
+
+    if (req.user.isGuest) {
+      let normalizedGuestFullName: string | null | undefined;
+      if (fullName !== undefined) {
+        if (fullName === null) {
+          normalizedGuestFullName = null;
+        } else if (typeof fullName === "string") {
+          const trimmed = fullName.trim();
+          if (trimmed.length < 3) {
+            return res.status(400).json({ message: "ПІБ має містити щонайменше 3 символи" });
+          }
+          if (trimmed.length > 200) {
+            return res.status(400).json({ message: "ПІБ задовгий" });
+          }
+          normalizedGuestFullName = trimmed;
+        } else {
+          return res.status(400).json({ message: "Некоректне значення ПІБ" });
+        }
+      }
+
+      let normalizedGuestGroupId: string | null | undefined;
+      if (groupId !== undefined) {
+        if (groupId === null) {
+          normalizedGuestGroupId = null;
+        } else if (typeof groupId === "string") {
+          const trimmedGroup = groupId.trim();
+          if (trimmedGroup.length === 0) {
+            return res.status(400).json({ message: "Група не може бути порожньою" });
+          }
+          normalizedGuestGroupId = trimmedGroup;
+        } else {
+          return res.status(400).json({ message: "Некоректне значення групи" });
+        }
+      }
+
+      if (normalizedGuestFullName === undefined && normalizedGuestGroupId === undefined) {
+        return res.status(400).json({ message: "Немає полів для оновлення" });
+      }
+
+      if (normalizedGuestGroupId && normalizedGuestGroupId.length > 0) {
+        const db = await getDb();
+        const group = await db.get(
+          `SELECT code FROM academic_groups WHERE code = ?`,
+          normalizedGuestGroupId
+        );
+        if (!group) {
+          return res.status(400).json({ message: "Такої групи не існує" });
+        }
+      }
+
+      const updatedGuest = updateGuestAccount(req.user.id, {
+        ...(normalizedGuestFullName !== undefined ? { fullName: normalizedGuestFullName } : {}),
+        ...(normalizedGuestGroupId !== undefined ? { groupId: normalizedGuestGroupId ?? null } : {})
+      });
+
+      if (!updatedGuest) {
+        return res.status(401).json({ message: "Сесію завершено" });
+      }
+
+      const responsePayload: AuthenticatedUser = {
+        id: updatedGuest.id,
+        username: updatedGuest.username,
+        role: GUEST_ROLE,
+        groupId: updatedGuest.groupId,
+        fullName: updatedGuest.fullName,
+        mustChangePassword: false,
+        isGuest: true
+      };
+
+      return res.json(responsePayload);
+    }
 
     const updates: string[] = [];
     const params: Array<string | null> = [];

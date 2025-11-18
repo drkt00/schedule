@@ -11,6 +11,7 @@ export interface AuthenticatedUser {
   groupId: string | null;
   fullName: string | null;
   mustChangePassword: boolean;
+  isGuest?: boolean;
 }
 
 export type AuthenticatedRequest<

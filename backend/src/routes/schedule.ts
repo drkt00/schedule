@@ -4,6 +4,7 @@ import type PDFKit from "pdfkit";
 import { ParsedQs } from "qs";
 import { getDb } from "../db.js";
 import { authenticateToken, requireDeanOrAdmin, requireTeacherRole } from "../middleware/auth.js";
+import { notifyGroupScheduleRefresh, notifyScheduleChange } from "../notifications/push.js";
 import {
   AuthenticatedRequest,
   ChangeRequestStatus,
@@ -104,6 +105,14 @@ interface ChangeRequestActionBody {
 
 const router = Router();
 
+const ALLOWED_TIME_SLOTS = new Set<string>(TIME_SLOTS);
+const ALLOWED_WEEK_VARIANTS = new Set<string>(WEEK_VARIANTS);
+const DAY_LABELS = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця"] as const;
+const WEEK_VARIANT_LABEL: Record<WeekVariant, string> = {
+  variant1: "1-й варіант",
+  variant2: "2-й варіант"
+};
+
 router.use(authenticateToken);
 
 router.get(
@@ -173,9 +182,21 @@ router.delete(
         return res.status(404).json({ message: "Schedule entry not found" });
       }
 
+      const existingMapped = mapScheduleRow(existing);
+      const [decoratedExisting] = await decorateScheduleEntries(db, [existingMapped]);
+
       await db.run("DELETE FROM schedule WHERE id = ?", id);
 
-      await recordAuditLog(db, req.user, "delete", "schedule", id, mapScheduleRow(existing));
+      await recordAuditLog(db, req.user, "delete", "schedule", id, existingMapped);
+
+      void notifyScheduleChange({
+        type: "deleted",
+        entry: decoratedExisting ?? existingMapped,
+        previousEntry: decoratedExisting ?? existingMapped,
+        actor: req.user?.username ?? null
+      }).catch((error) => {
+        console.error("Push notify error (delete)", error);
+      });
 
       return res.status(204).send();
     } catch (error) {
@@ -220,6 +241,19 @@ router.post(
   ) => {
     try {
       const db = await getDb();
+      const existingRow = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        id
+      );
+
+      if (!existingRow) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      const mappedExisting = mapScheduleRow(existingRow);
+      const [decoratedExisting] = await decorateScheduleEntries(db, [mappedExisting]);
+      const previousEntry = decoratedExisting ?? mappedExisting;
+
       const entry = await normalizeScheduleBody(db, req.body);
 
       if (!entry) {
@@ -272,6 +306,17 @@ router.post(
         const [responseEntry] = await decorateScheduleEntries(db, [
           { ...entry, id: result.lastID }
         ]);
+
+        if (responseEntry) {
+          void notifyScheduleChange({
+            type: "created",
+            entry: responseEntry,
+            actor: req.user?.username ?? null
+          }).catch((error) => {
+            console.error("Push notify error (create)", error);
+          });
+        }
+
         return res.status(201).json(responseEntry);
       } catch (error) {
         await db.run("ROLLBACK");
@@ -396,6 +441,14 @@ router.post(
         });
 
         await db.run("COMMIT");
+
+        void notifyGroupScheduleRefresh({
+          groupId,
+          reason: `Розклад скопійовано з ${WEEK_VARIANT_LABEL[sourceWeekType]} до ${WEEK_VARIANT_LABEL[targetWeekType]}`,
+          actor: req.user?.username ?? null
+        }).catch((error) => {
+          console.error("Push notify error (copy-week)", error);
+        });
       } catch (error) {
         await db.run("ROLLBACK");
         throw error;
@@ -553,6 +606,16 @@ router.put(
 
         await db.run("COMMIT");
         const [responseEntry] = await decorateScheduleEntries(db, [{ ...entry, id }]);
+        if (responseEntry) {
+          void notifyScheduleChange({
+            type: "updated",
+            entry: responseEntry,
+            previousEntry,
+            actor: req.user?.username ?? null
+          }).catch((error) => {
+            console.error("Push notify error (update)", error);
+          });
+        }
         return res.json(responseEntry);
       } catch (error) {
         await db.run("ROLLBACK");
@@ -1056,14 +1119,6 @@ router.post(
     }
   }
 );
-
-const ALLOWED_TIME_SLOTS = new Set<string>(TIME_SLOTS);
-const ALLOWED_WEEK_VARIANTS = new Set<string>(WEEK_VARIANTS);
-const DAY_LABELS = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця"] as const;
-const WEEK_VARIANT_LABEL: Record<WeekVariant, string> = {
-  variant1: "1-й варіант",
-  variant2: "2-й варіант"
-};
 
 function resolveApplyMode(value: unknown): ScheduleApplyMode {
   if (typeof value === "string") {

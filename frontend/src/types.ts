@@ -47,6 +47,7 @@ export interface User {
   groupId: string | null;
   fullName: string | null;
   mustChangePassword: boolean;
+  isGuest?: boolean;
 }
 
 export interface AuthResponse {

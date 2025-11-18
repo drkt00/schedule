@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { fetchGroups } from "../api/meta";
 import { fetchSchedule } from "../api/schedule";
 import { updateProfile, logoutSession } from "../api/auth";
+import PushSubscriptionBanner from "../components/PushSubscriptionBanner";
 import { useAuthStore } from "../store/authStore";
 import {
   LESSON_TYPE_LABEL,
@@ -481,6 +482,10 @@ const StudentSchedulePage = () => {
           )}
         </div>
       </header>
+
+      {user?.role === "student" && (
+        <PushSubscriptionBanner mode="student" groupId={user.groupId ?? null} />
+      )}
 
       <section className="student-section">
         <div className="student-card">

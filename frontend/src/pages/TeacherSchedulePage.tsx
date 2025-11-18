@@ -6,6 +6,7 @@ import {
   fetchTeacherSchedule
 } from "../api/schedule";
 import { useAuthStore } from "../store/authStore";
+import PushSubscriptionBanner from "../components/PushSubscriptionBanner";
 import {
   LESSON_TYPE_LABEL,
   LESSON_TYPES,
@@ -545,6 +546,10 @@ const TeacherSchedulePage = () => {
           </button>
         </div>
       </header>
+
+      {user && (
+        <PushSubscriptionBanner mode="teacher" teacherId={user.username} />
+      )}
 
   {statusMessage && <p className="status-message">{statusMessage}</p>}
 

@@ -8,6 +8,7 @@ import authRouter from "./routes/auth.js";
 import scheduleRouter from "./routes/schedule.js";
 import metaRouter from "./routes/meta.js";
 import adminRouter from "./routes/admin.js";
+import notificationsRouter from "./routes/notifications.js";
 import { getDb } from "./db.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,12 +31,14 @@ export async function createApp() {
   app.use("/schedule", scheduleRouter);
   app.use("/meta", metaRouter);
   app.use("/admin", adminRouter);
+  app.use("/notifications", notificationsRouter);
 
   const apiRouter = express.Router();
   apiRouter.use("/auth", authRouter);
   apiRouter.use("/schedule", scheduleRouter);
   apiRouter.use("/meta", metaRouter);
   apiRouter.use("/admin", adminRouter);
+  apiRouter.use("/notifications", notificationsRouter);
 
   app.use("/api", apiRouter);
   app.use("/api", (_req, res) => {

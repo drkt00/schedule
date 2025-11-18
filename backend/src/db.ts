@@ -163,6 +163,27 @@ export async function getDb() {
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (userId);`);
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expiresAt);`);
 
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        userId INTEGER NOT NULL,
+        endpoint TEXT NOT NULL UNIQUE,
+        subscription TEXT NOT NULL,
+        scopeRole TEXT NOT NULL CHECK(scopeRole IN ('student', 'teacher')),
+        groupId TEXT,
+        teacherId TEXT,
+        createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
+      );
+    `);
+    await db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_push_subscriptions_group ON push_subscriptions (groupId);`
+    );
+    await db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_push_subscriptions_teacher ON push_subscriptions (teacherId);`
+    );
+
   }
   return dbInstance;
 }

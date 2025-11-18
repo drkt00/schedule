@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { isAxiosError } from "axios";
 import { useNavigate } from "react-router-dom";
-import { loginUser, registerUser } from "../api/auth";
+import { loginGuest, loginUser, registerUser } from "../api/auth";
 import { useAuthStore } from "../store/authStore";
 import { Role } from "../types";
 
@@ -105,6 +105,29 @@ const AuthPage = () => {
     setStatus(null);
   };
 
+  const handleGuestLogin = async () => {
+    setError(null);
+    setStatus(null);
+    setIsSubmitting(true);
+
+    try {
+      const { token, user, sessionToken, sessionExpiresAt } = await loginGuest();
+      setAuth(user, token, sessionToken, sessionExpiresAt);
+      setStatus("Гостьовий доступ активовано. Перенаправляю...");
+      navigate("/student", { replace: true });
+    } catch (err: unknown) {
+      if (isAxiosError(err)) {
+        const apiMessage = (err.response?.data as { message?: string } | undefined)?.message;
+        setError(apiMessage ?? "Помилка запиту до сервера");
+      } else {
+        const message = err instanceof Error ? err.message : "Сталася помилка";
+        setError(message);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -141,6 +164,14 @@ const AuthPage = () => {
           {mode === "login"
             ? "Немає акаунта? Зареєструйтеся"
             : "Вже є акаунт? Увійдіть"}
+        </button>
+        <button
+          type="button"
+          className="btn btn--ghost auth-guest-button"
+          onClick={() => void handleGuestLogin()}
+          disabled={isSubmitting}
+        >
+          Увійти як гість
         </button>
         {status && <p className="status-message">{status}</p>}
         {error && <p className="error-message">{error}</p>}

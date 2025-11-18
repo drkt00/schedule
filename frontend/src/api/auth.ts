@@ -12,6 +12,10 @@ export interface ChangePasswordPayload {
   newPassword: string;
 }
 
+export interface GuestLoginPayload {
+  groupId?: string | null;
+}
+
 export const registerUser = async (payload: RegisterRequest) => {
   const { data } = await api.post<User>("/auth/register", payload);
   return data;
@@ -19,6 +23,11 @@ export const registerUser = async (payload: RegisterRequest) => {
 
 export const loginUser = async (payload: LoginRequest) => {
   const { data } = await api.post<AuthResponse>("/auth/login", payload);
+  return data;
+};
+
+export const loginGuest = async (payload?: GuestLoginPayload) => {
+  const { data } = await api.post<AuthResponse>("/auth/guest", payload ?? {});
   return data;
 };
 

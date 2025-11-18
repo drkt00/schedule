@@ -65,6 +65,8 @@ npm run lint
 - `PORT` — порт HTTP-сервера (за замовчуванням `4000`)
 - `JWT_SECRET` — секрет для підпису токенів
 - `DB_FILE` — шлях до файлу SQLite (за замовчуванням `data.sqlite` в каталозі `backend`)
+- `WEB_PUSH_PUBLIC_KEY` / `WEB_PUSH_PRIVATE_KEY` — VAPID-ключі для push-сповіщень (згенеруйте через `npx web-push generate-vapid-keys`)
+- `WEB_PUSH_SUBJECT` — контактний рядок для VAPID (наприклад, `mailto:admin@example.com`)
 
 ## Мобільний застосунок (Expo)
 
