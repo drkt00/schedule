@@ -241,19 +241,6 @@ router.post(
   ) => {
     try {
       const db = await getDb();
-      const existingRow = await db.get<ScheduleRow | undefined>(
-        "SELECT * FROM schedule WHERE id = ?",
-        id
-      );
-
-      if (!existingRow) {
-        return res.status(404).json({ message: "Schedule entry not found" });
-      }
-
-      const mappedExisting = mapScheduleRow(existingRow);
-      const [decoratedExisting] = await decorateScheduleEntries(db, [mappedExisting]);
-      const previousEntry = decoratedExisting ?? mappedExisting;
-
       const entry = await normalizeScheduleBody(db, req.body);
 
       if (!entry) {
@@ -550,6 +537,18 @@ router.put(
 
     try {
       const db = await getDb();
+      const existingRow = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        id
+      );
+
+      if (!existingRow) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      const mappedExisting = mapScheduleRow(existingRow);
+      const [decoratedExisting] = await decorateScheduleEntries(db, [mappedExisting]);
+      const previousEntry = decoratedExisting ?? mappedExisting;
       const entry = await normalizeScheduleBody(db, req.body);
 
       if (!entry) {
