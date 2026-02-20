@@ -27,6 +27,7 @@ export const ScheduleEntryCard = memo(
         <Text style={styles.details}>{entry.classroom}</Text>
         <Text style={styles.details}>{entry.teacherName ?? entry.teacherId}</Text>
         <Text style={styles.meta}>{LESSON_TYPE_LABEL[entry.lessonType]}</Text>
+        {entry.comment ? <Text style={styles.comment}>Коментар: {entry.comment}</Text> : null}
         {entry.subgroups && entry.subgroups.length > 0 && (
           <View style={styles.subgroups}>
             {entry.subgroups.map((subgroup, index) => (
@@ -82,6 +83,12 @@ const styles = StyleSheet.create({
     marginTop: 6,
     fontSize: 13,
     color: "#6b7280"
+  },
+  comment: {
+    marginTop: 8,
+    fontSize: 13,
+    color: "#334155",
+    lineHeight: 18
   },
   subgroups: {
     marginTop: 12,

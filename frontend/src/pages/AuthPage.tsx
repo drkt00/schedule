@@ -21,6 +21,7 @@ const AuthPage = () => {
     username: "",
     password: ""
   });
+  const [rememberMe, setRememberMe] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -63,7 +64,8 @@ const AuthPage = () => {
       if (mode === "login") {
         const { token, user, sessionToken, sessionExpiresAt } = await loginUser({
           username: formState.username,
-          password: formState.password
+          password: formState.password,
+          rememberMe
         });
         setAuth(user, token, sessionToken, sessionExpiresAt);
         if (user.mustChangePassword) {
@@ -150,6 +152,14 @@ const AuthPage = () => {
               onChange={(event) => setFormState({ ...formState, password: event.target.value })}
               required
             />
+          </label>
+          <label className="auth-checkbox">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+            />
+            <span>Remember me</span>
           </label>
           {mode === "register" && (
             <p className="helper-text">

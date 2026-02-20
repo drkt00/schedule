@@ -103,6 +103,10 @@ interface ChangeRequestActionBody {
   resolutionNote?: string;
 }
 
+interface UpdateLessonCommentBody {
+  comment?: unknown;
+}
+
 const router = Router();
 
 const ALLOWED_TIME_SLOTS = new Set<string>(TIME_SLOTS);
@@ -261,12 +265,13 @@ router.post(
       try {
         await ensureSubjectsForEntry(db, entry);
         const result = await db.run(
-          `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO schedule (groupId, subject, teacherId, classroom, comment, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           entry.groupId,
           entry.subject,
           entry.teacherId,
           entry.classroom,
+          entry.comment ?? null,
           entry.dayOfWeek,
           entry.timeSlot,
           entry.weekType,
@@ -384,6 +389,7 @@ router.post(
             subject: entry.subject,
             teacherId: entry.teacherId,
             classroom: entry.classroom,
+            comment: entry.comment ?? null,
             dayOfWeek: entry.dayOfWeek,
             timeSlot: entry.timeSlot,
             weekType: targetWeekType,
@@ -403,12 +409,13 @@ router.post(
 
           await ensureSubjectsForEntry(db, candidate);
           await db.run(
-            `INSERT INTO schedule (groupId, subject, teacherId, classroom, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO schedule (groupId, subject, teacherId, classroom, comment, dayOfWeek, timeSlot, weekType, lessonType, subgroups, isStreamLecture)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             candidate.groupId,
             candidate.subject,
             candidate.teacherId,
             candidate.classroom,
+            candidate.comment ?? null,
             candidate.dayOfWeek,
             candidate.timeSlot,
             candidate.weekType,
@@ -549,11 +556,19 @@ router.put(
       const mappedExisting = mapScheduleRow(existingRow);
       const [decoratedExisting] = await decorateScheduleEntries(db, [mappedExisting]);
       const previousEntry = decoratedExisting ?? mappedExisting;
-      const entry = await normalizeScheduleBody(db, req.body);
+      const normalizedEntry = await normalizeScheduleBody(db, req.body);
 
-      if (!entry) {
+      if (!normalizedEntry) {
         return res.status(400).json({ message: "Invalid schedule entry" });
       }
+
+      const entry: ScheduleBody = {
+        ...normalizedEntry,
+        comment:
+          Object.prototype.hasOwnProperty.call(normalizedEntry, "comment")
+            ? normalizedEntry.comment ?? null
+            : mappedExisting.comment ?? null
+      };
 
       const conflicts = await findScheduleConflicts(db, entry, id);
       if (conflicts.length > 0) {
@@ -569,12 +584,13 @@ router.put(
       try {
         await ensureSubjectsForEntry(db, entry);
         const result = await db.run(
-          `UPDATE schedule SET groupId = ?, subject = ?, teacherId = ?, classroom = ?, dayOfWeek = ?, timeSlot = ?, weekType = ?, lessonType = ?, subgroups = ?, isStreamLecture = ?
+          `UPDATE schedule SET groupId = ?, subject = ?, teacherId = ?, classroom = ?, comment = ?, dayOfWeek = ?, timeSlot = ?, weekType = ?, lessonType = ?, subgroups = ?, isStreamLecture = ?
            WHERE id = ?`,
           entry.groupId,
           entry.subject,
           entry.teacherId,
           entry.classroom,
+          entry.comment ?? null,
           entry.dayOfWeek,
           entry.timeSlot,
           entry.weekType,
@@ -622,6 +638,80 @@ router.put(
       }
     } catch (error) {
       console.error("Schedule update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
+
+router.patch(
+  "/:id(\\d+)/comment",
+  requireTeacherRole,
+  async (
+    req: AuthenticatedRequest<UpdateLessonCommentBody, { id: string }>,
+    res: Response
+  ) => {
+    const id = Number(req.params.id);
+
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ message: "Invalid schedule entry" });
+    }
+
+    const comment = ensureScheduleComment(req.body?.comment);
+    if (comment === undefined) {
+      return res.status(400).json({ message: "Невірний формат коментаря" });
+    }
+
+    try {
+      const db = await getDb();
+      const existingRow = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        id
+      );
+
+      if (!existingRow) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      const mappedExisting = mapScheduleRow(existingRow);
+      const teacherId = req.user?.username;
+      if (!teacherId || !canTeacherUpdateComment(mappedExisting, teacherId)) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+
+      const [decoratedExisting] = await decorateScheduleEntries(db, [mappedExisting]);
+      const previousEntry = decoratedExisting ?? mappedExisting;
+      const nextComment = comment ?? null;
+
+      await db.run("UPDATE schedule SET comment = ? WHERE id = ?", nextComment, id);
+
+      await recordAuditLog(db, req.user, "update_comment", "schedule", id, {
+        comment: nextComment
+      });
+
+      const refreshed = await db.get<ScheduleRow | undefined>(
+        "SELECT * FROM schedule WHERE id = ?",
+        id
+      );
+      if (!refreshed) {
+        return res.status(404).json({ message: "Schedule entry not found" });
+      }
+
+      const [responseEntry] = await decorateScheduleEntries(db, [mapScheduleRow(refreshed)]);
+
+      if (responseEntry) {
+        void notifyScheduleChange({
+          type: "updated",
+          entry: responseEntry,
+          previousEntry,
+          actor: req.user?.username ?? null
+        }).catch((error) => {
+          console.error("Push notify error (teacher-comment)", error);
+        });
+      }
+
+      return res.json(responseEntry);
+    } catch (error) {
+      console.error("Teacher comment update error", error);
       return res.status(500).json({ message: "Internal server error" });
     }
   }
@@ -1161,10 +1251,11 @@ async function syncFollowingVariants(
   const totalAffected = rows.length;
   for (const row of rows) {
     await db.run(
-      `UPDATE schedule SET subject = ?, teacherId = ?, classroom = ?, lessonType = ?, subgroups = ? WHERE id = ?`,
+      `UPDATE schedule SET subject = ?, teacherId = ?, classroom = ?, comment = ?, lessonType = ?, subgroups = ? WHERE id = ?`,
       baseEntry.subject,
       baseEntry.teacherId,
       baseEntry.classroom,
+      baseEntry.comment ?? null,
       baseEntry.lessonType,
       serialized,
       row.id
@@ -1265,12 +1356,18 @@ async function normalizeScheduleBody(
 
   const resolvedLessonType = normalizedSubgroups?.[0]?.lessonType ?? initialLessonType;
   const isStreamLecture = Boolean((body as any).isStreamLecture);
+  const hasCommentField = Object.prototype.hasOwnProperty.call(body, "comment");
+  const comment = ensureScheduleComment((body as any).comment);
+  if (comment === undefined) {
+    return null;
+  }
 
   return {
     groupId,
     subject,
     teacherId,
     classroom,
+    ...(hasCommentField ? { comment: comment ?? null } : {}),
     dayOfWeek,
     timeSlot: timeSlot as ScheduleBody["timeSlot"],
     weekType: weekType as ScheduleBody["weekType"],
@@ -1465,6 +1562,33 @@ function ensureLessonType(value: unknown): LessonType | null {
     return normalized as LessonType;
   }
   return null;
+}
+
+function ensureScheduleComment(value: unknown): string | null | undefined {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const normalized = value.trim();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized.length > 1000) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function canTeacherUpdateComment(entry: ScheduleEntry, teacherId: string): boolean {
+  if (!teacherId) {
+    return false;
+  }
+  if (entry.teacherId === teacherId) {
+    return true;
+  }
+  return Boolean(entry.subgroups?.some((subgroup) => subgroup.teacherId === teacherId));
 }
 
 function ensureWeekVariant(value: unknown): WeekVariant | null {

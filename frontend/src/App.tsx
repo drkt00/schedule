@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import AuthPage from "./pages/AuthPage";
 import ScheduleEditorPage from "./pages/ScheduleEditorPage";
@@ -7,8 +8,38 @@ import TeacherSchedulePage from "./pages/TeacherSchedulePage";
 import DeanPage from "./pages/DeanPage";
 import StudentSchedulePage from "./pages/StudentSchedulePage";
 import ChangePasswordPage from "./pages/ChangePasswordPage";
+import { useAuthStore } from "./store/authStore";
+import { fetchStudyCalendarSettings } from "./api/meta";
+import { applyStudyCalendarSettings } from "./utils/dateHelpers";
 
 const App = () => {
+  const token = useAuthStore((state) => state.token);
+
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadStudyCalendarSettings = async () => {
+      try {
+        const settings = await fetchStudyCalendarSettings();
+        if (!cancelled) {
+          applyStudyCalendarSettings(settings);
+        }
+      } catch (error) {
+        // keep local defaults if settings are unavailable
+      }
+    };
+
+    void loadStudyCalendarSettings();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
   return (
     <BrowserRouter>
       <Routes>

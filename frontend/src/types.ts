@@ -60,9 +60,13 @@ export interface AuthResponse {
 export interface LoginRequest {
   username: string;
   password: string;
+  rememberMe?: boolean;
 }
 
-export type RegisterRequest = LoginRequest;
+export interface RegisterRequest {
+  username: string;
+  password: string;
+}
 
 export interface ScheduleSubgroup {
   name: string;
@@ -80,6 +84,7 @@ export interface ScheduleEntry {
   subject: string;
   teacherId: string;
   classroom: string;
+  comment?: string | null;
   dayOfWeek: number;
   timeSlot: TimeSlot;
   weekType: WeekVariant;
@@ -173,6 +178,10 @@ export interface ChangeRequestActionPayload {
   resolutionNote?: string;
 }
 
+export interface UpdateLessonCommentPayload {
+  comment?: string | null;
+}
+
 export interface GroupSubgroupDefinition {
   name: string;
   position: number;
@@ -228,5 +237,10 @@ export interface MoveSchedulePayload {
   id: number;
   dayOfWeek: number;
   timeSlot: TimeSlot;
+}
+
+export interface StudyCalendarSettings {
+  studyStartDate: string;
+  startWeekVariant: WeekVariant;
 }
 

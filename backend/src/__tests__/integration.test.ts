@@ -665,6 +665,30 @@ describe("Teacher change request workflow", () => {
     expect(typeof teacherScheduleId).toBe("number");
   });
 
+  it("allows teacher to update lesson comment visible in schedule", async () => {
+    const commentText = "Принести калькулятор та конспект";
+
+    const updateResponse = await request(app)
+      .patch(`/schedule/${teacherScheduleId}/comment`)
+      .set("Authorization", `Bearer ${teacherToken}`)
+      .send({ comment: commentText });
+
+    expect(updateResponse.statusCode).toBe(200);
+    expect(updateResponse.body).toMatchObject({
+      id: teacherScheduleId,
+      comment: commentText
+    });
+
+    const scheduleResponse = await request(app)
+      .get("/schedule")
+      .query({ groupId: "МН-3" })
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(scheduleResponse.statusCode).toBe(200);
+    const updated = (scheduleResponse.body as Array<any>).find((entry) => entry.id === teacherScheduleId);
+    expect(updated?.comment).toBe(commentText);
+  });
+
   it("creates a change request", async () => {
     const response = await request(app)
       .post("/schedule/change-requests")

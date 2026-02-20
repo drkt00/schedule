@@ -43,6 +43,7 @@ export async function getDb() {
         subject TEXT NOT NULL,
         teacherId TEXT NOT NULL,
         classroom TEXT NOT NULL,
+        comment TEXT,
         dayOfWeek INTEGER NOT NULL,
         timeSlot TEXT NOT NULL,
         weekType TEXT NOT NULL,
@@ -73,6 +74,13 @@ export async function getDb() {
     }
     try {
       await db.exec(`ALTER TABLE schedule ADD COLUMN isStreamLecture INTEGER DEFAULT 0`);
+    } catch (error) {
+      if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
+        throw error;
+      }
+    }
+    try {
+      await db.exec(`ALTER TABLE schedule ADD COLUMN comment TEXT`);
     } catch (error) {
       if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
         throw error;
@@ -155,6 +163,7 @@ export async function getDb() {
         createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         lastUsedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         expiresAt TEXT NOT NULL,
+        rememberMe INTEGER NOT NULL DEFAULT 0,
         userAgent TEXT,
         ipAddress TEXT,
         FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
@@ -162,6 +171,13 @@ export async function getDb() {
     `);
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (userId);`);
     await db.exec(`CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expiresAt);`);
+    try {
+      await db.exec(`ALTER TABLE user_sessions ADD COLUMN rememberMe INTEGER NOT NULL DEFAULT 0`);
+    } catch (error) {
+      if (!(error instanceof Error && /duplicate column name/i.test(error.message))) {
+        throw error;
+      }
+    }
 
     await db.exec(`
       CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -182,6 +198,18 @@ export async function getDb() {
     );
     await db.exec(
       `CREATE INDEX IF NOT EXISTS idx_push_subscriptions_teacher ON push_subscriptions (teacherId);`
+    );
+
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS study_calendar_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        startDate TEXT NOT NULL,
+        startWeekVariant TEXT NOT NULL CHECK(startWeekVariant IN ('variant1', 'variant2'))
+      );
+    `);
+    await db.run(
+      `INSERT OR IGNORE INTO study_calendar_settings (id, startDate, startWeekVariant)
+       VALUES (1, '2025-09-01', 'variant1')`
     );
 
   }

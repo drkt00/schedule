@@ -17,6 +17,7 @@ import {
   updateUser,
   deleteUser,
   resetUserPassword,
+  updateStudyCalendarSettings,
   type AdminOverview,
   type CreateUserPayload
 } from "../api/admin";
@@ -38,11 +39,14 @@ import {
   type ChangeRequestStatus,
   type ScheduleChangeRequest,
   type User,
-  type Role
+  type Role,
+  type StudyCalendarSettings,
+  type WeekVariant
 } from "../types";
 import { useAuthStore, isAdmin } from "../store/authStore";
 import { logoutSession } from "../api/auth";
 import AdminAnalytics from "../components/AdminAnalytics";
+import { applyStudyCalendarSettings } from "../utils/dateHelpers";
 
 const TABS = [
   { key: "subjects", label: "Предмети" },
@@ -52,6 +56,7 @@ const TABS = [
   { key: "teachers", label: "Викладачі" },
   { key: "students", label: "Студенти" },
   { key: "changeRequests", label: "Запити викладачів" },
+  { key: "settings", label: "Навчальний календар" },
   { key: "logs", label: "Журнал дій" },
   { key: "analytics", label: "Аналітика" }
 ] as const;
@@ -126,8 +131,14 @@ const SEARCH_PLACEHOLDERS: Record<TabKey, string> = {
   teachers: "Пошук викладача чи ролі",
   students: "Пошук студента, ролі чи групи",
   changeRequests: "Пошук у запитах на зміни",
+  settings: "",
   logs: "Пошук у журналі",
   analytics: ""
+};
+
+const DEFAULT_STUDY_CALENDAR_SETTINGS: StudyCalendarSettings = {
+  studyStartDate: "2025-09-01",
+  startWeekVariant: "variant1"
 };
 
 const DAY_LABELS = [
@@ -179,6 +190,10 @@ const AdminPage = () => {
   const [actionNote, setActionNote] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [studyCalendarForm, setStudyCalendarForm] = useState<StudyCalendarSettings>({
+    ...DEFAULT_STUDY_CALENDAR_SETTINGS
+  });
+  const [studyCalendarSaving, setStudyCalendarSaving] = useState(false);
 
   const [newSubject, setNewSubject] = useState<SubjectFormState>({ ...DEFAULT_SUBJECT_FORM });
   const [editingSubjectId, setEditingSubjectId] = useState<number | null>(null);
@@ -222,13 +237,14 @@ const AdminPage = () => {
     teachers: "",
     students: "",
     changeRequests: "",
+    settings: "",
     logs: "",
     analytics: ""
   });
 
   const hasAdminAccess = isAdmin(user?.role);
   const currentSearch = searchQueries[activeTab] ?? "";
-  const showSearch = activeTab !== "analytics";
+  const showSearch = activeTab !== "analytics" && activeTab !== "settings";
 
   useEffect(() => {
     if (user && !hasAdminAccess) {
@@ -287,6 +303,7 @@ const AdminPage = () => {
     try {
       const data = await fetchAdminOverview();
       setOverview(data);
+      setStudyCalendarForm(data.scheduleSettings ?? { ...DEFAULT_STUDY_CALENDAR_SETTINGS });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Не вдалося завантажити дані";
       setError(message);
@@ -853,6 +870,87 @@ const AdminPage = () => {
     } finally {
       setMutationBusy(false);
     }
+  };
+
+  const handleStudyCalendarSave = async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(studyCalendarForm.studyStartDate)) {
+      setError("Вкажіть дату початку навчання у форматі РРРР-ММ-ДД");
+      return;
+    }
+
+    setStudyCalendarSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const updated = await updateStudyCalendarSettings(studyCalendarForm);
+      setStudyCalendarForm(updated);
+      applyStudyCalendarSettings(updated);
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              scheduleSettings: updated
+            }
+          : prev
+      );
+      setStatus("Налаштування навчального календаря оновлено");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Не вдалося зберегти налаштування";
+      setError(message);
+    } finally {
+      setStudyCalendarSaving(false);
+    }
+  };
+
+  const renderStudyCalendarTab = () => {
+    return (
+      <div className="admin-section">
+        <div className="admin-card">
+          <h3>Навчальний календар</h3>
+          <p className="admin-muted">
+            Вкажіть дату початку навчання та варіант тижня, з якого стартує чергування.
+          </p>
+          <div className="admin-form-grid">
+            <label>
+              Дата початку навчання
+              <input
+                type="date"
+                value={studyCalendarForm.studyStartDate}
+                onChange={(event) =>
+                  setStudyCalendarForm((prev) => ({
+                    ...prev,
+                    studyStartDate: event.target.value
+                  }))
+                }
+                disabled={studyCalendarSaving}
+              />
+            </label>
+            <label>
+              Початковий варіант тижня
+              <select
+                value={studyCalendarForm.startWeekVariant}
+                onChange={(event) =>
+                  setStudyCalendarForm((prev) => ({
+                    ...prev,
+                    startWeekVariant: event.target.value as WeekVariant
+                  }))
+                }
+                disabled={studyCalendarSaving}
+              >
+                {Object.keys(WEEK_VARIANT_LABEL).map((variant) => (
+                  <option key={variant} value={variant}>
+                    {WEEK_VARIANT_LABEL[variant as WeekVariant]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="button" onClick={handleStudyCalendarSave} disabled={studyCalendarSaving}>
+              {studyCalendarSaving ? "Збереження..." : "Зберегти"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const renderSubjectsTab = (searchTerm: string) => {
@@ -1790,6 +1888,8 @@ const AdminPage = () => {
         return overview ? renderUsersTab(overview.students, "student", currentSearch) : null;
       case "changeRequests":
         return renderChangeRequestsTab(currentSearch);
+      case "settings":
+        return renderStudyCalendarTab();
       case "logs":
         return renderLogsTab(currentSearch);
       default:

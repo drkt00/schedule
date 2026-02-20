@@ -221,6 +221,20 @@ button {
   font-size: 14px;
 }
 
+.auth-form .auth-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+}
+
+.auth-form .auth-checkbox input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -1559,6 +1573,31 @@ button {
 .teacher-lesson-card__body p {
   margin: 0;
   color: #475569;
+}
+
+.teacher-lesson-card__comment-label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #334155;
+  font-weight: 600;
+}
+
+.teacher-lesson-card__comment-label textarea {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-family: inherit;
+  color: #0f172a;
+  background: #ffffff;
+  resize: vertical;
+}
+
+.teacher-lesson-card__comment-label textarea:focus {
+  outline: 2px solid rgba(37, 99, 235, 0.25);
+  border-color: #2563eb;
 }
 
 .teacher-week-view table {
@@ -3058,6 +3097,21 @@ button {
   flex-wrap: wrap;
   font-size: 14px;
   color: #475569;
+}
+
+.student-lesson__comment {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.student-week-view__comment {
+  color: #334155;
+  font-size: 12px;
 }
 
 .student-lesson-subgroups {

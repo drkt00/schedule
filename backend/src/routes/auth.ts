@@ -19,18 +19,20 @@ import type { Database } from "sqlite";
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET ?? "supersecret";
 const TOKEN_EXPIRY = "2h";
-const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS ?? "30");
+const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS ?? "1");
+const REMEMBER_SESSION_TTL_DAYS = Number(process.env.REMEMBER_SESSION_TTL_DAYS ?? "30");
 const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
+const REMEMBER_SESSION_TTL_MS = REMEMBER_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 
 type AnyRequest = Request<any, any, any, any>;
 
 const hashSessionToken = (token: string) =>
   crypto.createHash("sha256").update(token).digest("hex");
 
-const generateSessionToken = () => {
+const generateSessionToken = (ttlMs: number = SESSION_TTL_MS) => {
   const raw = crypto.randomBytes(48).toString("hex");
   const hash = hashSessionToken(raw);
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
   return { raw, hash, expiresAt };
 };
 
@@ -61,15 +63,17 @@ const createSession = async (
   db: Database,
   userId: number,
   userAgent: string | undefined,
-  ipAddress: string | undefined
+  ipAddress: string | undefined,
+  rememberMe = false
 ) => {
   await pruneExpiredSessions(db);
-  const token = generateSessionToken();
+  const token = generateSessionToken(rememberMe ? REMEMBER_SESSION_TTL_MS : SESSION_TTL_MS);
   await db.run(
-    `INSERT INTO user_sessions (userId, tokenHash, expiresAt, userAgent, ipAddress) VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO user_sessions (userId, tokenHash, expiresAt, rememberMe, userAgent, ipAddress) VALUES (?, ?, ?, ?, ?, ?)`,
     userId,
     token.hash,
     token.expiresAt,
+    rememberMe ? 1 : 0,
     userAgent ?? null,
     ipAddress ?? null
   );
@@ -89,21 +93,23 @@ const rotateSession = async (
   await pruneExpiredSessions(db);
   if (existingToken) {
     const hash = hashSessionToken(existingToken);
-    const session = await db.get<{ id: number }>(
-      `SELECT id FROM user_sessions WHERE tokenHash = ? AND userId = ?`,
+    const session = await db.get<{ id: number; rememberMe: number | null }>(
+      `SELECT id, rememberMe FROM user_sessions WHERE tokenHash = ? AND userId = ?`,
       hash,
       userId
     );
     if (session) {
-      const token = generateSessionToken();
+      const shouldRemember = Boolean(session.rememberMe);
+      const token = generateSessionToken(shouldRemember ? REMEMBER_SESSION_TTL_MS : SESSION_TTL_MS);
       const nowIso = new Date().toISOString();
       await db.run(
         `UPDATE user_sessions
-         SET tokenHash = ?, lastUsedAt = ?, expiresAt = ?, userAgent = ?, ipAddress = ?
+         SET tokenHash = ?, lastUsedAt = ?, expiresAt = ?, rememberMe = ?, userAgent = ?, ipAddress = ?
          WHERE id = ?`,
         token.hash,
         nowIso,
         token.expiresAt,
+        shouldRemember ? 1 : 0,
         userAgent ?? null,
         ipAddress ?? null,
         session.id
@@ -120,18 +126,20 @@ const rotateSession = async (
 const refreshSessionById = async (
   db: Database,
   sessionId: number,
+  rememberMe: boolean,
   userAgent: string | undefined,
   ipAddress: string | undefined
 ) => {
-  const token = generateSessionToken();
+  const token = generateSessionToken(rememberMe ? REMEMBER_SESSION_TTL_MS : SESSION_TTL_MS);
   const nowIso = new Date().toISOString();
   await db.run(
     `UPDATE user_sessions
-     SET tokenHash = ?, lastUsedAt = ?, expiresAt = ?, userAgent = ?, ipAddress = ?
+     SET tokenHash = ?, lastUsedAt = ?, expiresAt = ?, rememberMe = ?, userAgent = ?, ipAddress = ?
      WHERE id = ?`,
     token.hash,
     nowIso,
     token.expiresAt,
+    rememberMe ? 1 : 0,
     userAgent ?? null,
     ipAddress ?? null,
     sessionId
@@ -144,8 +152,8 @@ const refreshSessionById = async (
 
 const findSessionByToken = async (db: Database, sessionToken: string) => {
   const hash = hashSessionToken(sessionToken);
-  return db.get<{ id: number; userId: number; expiresAt: string }>(
-    `SELECT id, userId, expiresAt FROM user_sessions WHERE tokenHash = ?`,
+  return db.get<{ id: number; userId: number; expiresAt: string; rememberMe: number | null }>(
+    `SELECT id, userId, expiresAt, rememberMe FROM user_sessions WHERE tokenHash = ?`,
     hash
   );
 };
@@ -163,6 +171,7 @@ interface RegisterBody {
 interface LoginBody {
   username: string;
   password: string;
+  rememberMe?: boolean;
 }
 
 interface GuestLoginBody {
@@ -238,6 +247,7 @@ router.post("/register", async (req: Request<unknown, unknown, RegisterBody>, re
 
 router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Response) => {
   const { username, password } = req.body;
+  const rememberMe = req.body?.rememberMe === true;
 
   if (!username || !password) {
     return res.status(400).json({ message: "Missing credentials" });
@@ -276,7 +286,8 @@ router.post("/login", async (req: Request<unknown, unknown, LoginBody>, res: Res
       db,
       user.id,
       userAgent,
-      clientIp
+      clientIp,
+      rememberMe
     );
 
     return res.json({ token, user: payload, sessionToken, sessionExpiresAt });
@@ -499,6 +510,7 @@ router.post(
       const { sessionToken: nextSessionToken, sessionExpiresAt } = await refreshSessionById(
         db,
         session.id,
+        Boolean(session.rememberMe),
         userAgent,
         clientIp
       );

@@ -418,6 +418,13 @@ const StudentSchedulePage = () => {
     );
   };
 
+  const renderLessonComment = (comment: string | null | undefined) => {
+    if (!comment || comment.trim().length === 0) {
+      return null;
+    }
+    return <p className="student-lesson__comment">Коментар: {comment}</p>;
+  };
+
   const hasGroup = Boolean(user?.groupId);
   const selectedDayOption = DAY_OPTIONS.find((day) => day.value === selectedDay);
   const selectedDayLabel = selectedDayOption?.label ?? `День ${selectedDay + 1}`;
@@ -680,13 +687,19 @@ const StudentSchedulePage = () => {
                               )}
                             </header>
                             {hasSubgroups ? (
-                              renderSubgroups(entry.subgroups)
+                              <>
+                                {renderSubgroups(entry.subgroups)}
+                                {renderLessonComment(entry.comment)}
+                              </>
                             ) : (
-                              <div className="student-lesson__details">
-                                <span>{entry.teacherName ?? entry.teacherId}</span>
-                                <span>{entry.classroom}</span>
-                                <span>{LESSON_TYPE_LABEL[entry.lessonType]}</span>
-                              </div>
+                              <>
+                                <div className="student-lesson__details">
+                                  <span>{entry.teacherName ?? entry.teacherId}</span>
+                                  <span>{entry.classroom}</span>
+                                  <span>{LESSON_TYPE_LABEL[entry.lessonType]}</span>
+                                </div>
+                                {renderLessonComment(entry.comment)}
+                              </>
                             )}
                           </article>
                         );
@@ -731,13 +744,19 @@ const StudentSchedulePage = () => {
                                       return (
                                         <div key={cellKey} className="student-week-view__lesson">
                                           {hasSubgroups ? (
-                                            renderSubgroups(entry.subgroups)
+                                            <>
+                                              {renderSubgroups(entry.subgroups)}
+                                              {renderLessonComment(entry.comment)}
+                                            </>
                                           ) : (
                                             <>
                                               <strong>{entry.subject}</strong>
                                               <span>{entry.teacherName ?? entry.teacherId}</span>
                                               <span>{LESSON_TYPE_LABEL[entry.lessonType]}</span>
                                               <span>Ауд. {entry.classroom}</span>
+                                              {entry.comment && (
+                                                <span className="student-week-view__comment">Коментар: {entry.comment}</span>
+                                              )}
                                             </>
                                           )}
                                         </div>

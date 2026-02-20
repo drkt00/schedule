@@ -7,6 +7,7 @@ import type {
   AuditLogEntry,
   LessonType,
   Subject,
+  StudyCalendarSettings,
   User,
   Role,
   WeekVariant
@@ -47,6 +48,7 @@ export interface AdminOverview {
   teachers: Array<User>;
   students: Array<User>;
   analytics: AdminOverviewAnalytics;
+  scheduleSettings: StudyCalendarSettings;
 }
 
 export interface CreateUserPayload {
@@ -157,5 +159,12 @@ export const resetUserPassword = async (
     `/admin/users/${id}/reset-password`,
     password ? { password } : undefined
   );
+  return data;
+};
+
+export const updateStudyCalendarSettings = async (
+  payload: StudyCalendarSettings
+): Promise<StudyCalendarSettings> => {
+  const { data } = await api.put<StudyCalendarSettings>("/admin/schedule-settings", payload);
   return data;
 };

@@ -1,6 +1,11 @@
-import type { WeekVariant } from "../types";
+import type { StudyCalendarSettings, WeekVariant } from "../types";
 
 const MS_IN_DAY = 24 * 60 * 60 * 1000;
+const SETTINGS_STORAGE_KEY = "study-calendar-settings";
+const DEFAULT_STUDY_CALENDAR_SETTINGS: StudyCalendarSettings = {
+  studyStartDate: "2025-09-01",
+  startWeekVariant: "variant1"
+};
 
 const DAY_INDEX_MAP: Record<number, number | null> = {
   0: null, // Sunday
@@ -12,24 +17,44 @@ const DAY_INDEX_MAP: Record<number, number | null> = {
   6: null // Saturday
 };
 
-const WEEK_VARIANT_BY_PARITY: Record<number, WeekVariant> = {
-  0: "variant2",
-  1: "variant1"
-};
-
-const isoWeekNumber = (date: Date): number => {
-  const temp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  const day = temp.getUTCDay() || 7;
-  temp.setUTCDate(temp.getUTCDate() + 4 - day);
-  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
-  return Math.ceil(((temp.getTime() - yearStart.getTime()) / MS_IN_DAY + 1) / 7);
-};
-
 const startOfDay = (date: Date): Date => {
   const normalized = new Date(date);
   normalized.setHours(0, 0, 0, 0);
   return normalized;
 };
+
+const isWeekVariant = (value: unknown): value is WeekVariant => {
+  return value === "variant1" || value === "variant2";
+};
+
+const readSettingsFromStorage = (): StudyCalendarSettings | null => {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<StudyCalendarSettings>;
+    if (
+      typeof parsed.studyStartDate !== "string" ||
+      parsed.studyStartDate.trim().length === 0 ||
+      !isWeekVariant(parsed.startWeekVariant)
+    ) {
+      return null;
+    }
+    return {
+      studyStartDate: parsed.studyStartDate,
+      startWeekVariant: parsed.startWeekVariant
+    };
+  } catch (error) {
+    return null;
+  }
+};
+
+let studyCalendarSettings: StudyCalendarSettings =
+  readSettingsFromStorage() ?? DEFAULT_STUDY_CALENDAR_SETTINGS;
 
 const addDays = (date: Date, days: number): Date => {
   const next = new Date(date);
@@ -66,9 +91,39 @@ export const getScheduleDayIndex = (date: Date): number | null => {
   return DAY_INDEX_MAP[day] ?? null;
 };
 
+export const applyStudyCalendarSettings = (settings: StudyCalendarSettings) => {
+  studyCalendarSettings = {
+    studyStartDate: settings.studyStartDate,
+    startWeekVariant: settings.startWeekVariant
+  };
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(studyCalendarSettings));
+    } catch (error) {
+      // ignore storage failures
+    }
+  }
+};
+
+export const getStudyCalendarSettings = (): StudyCalendarSettings => ({
+  ...studyCalendarSettings
+});
+
 export const getWeekVariantForDate = (date: Date): WeekVariant => {
-  const parity = isoWeekNumber(date) % 2;
-  return WEEK_VARIANT_BY_PARITY[parity as 0 | 1];
+  const startDate = parseDateInputValue(studyCalendarSettings.studyStartDate);
+  if (!startDate) {
+    return studyCalendarSettings.startWeekVariant;
+  }
+
+  const target = startOfDay(date).getTime();
+  const anchor = startOfDay(startDate).getTime();
+  const weeksDiff = Math.floor((target - anchor) / (7 * MS_IN_DAY));
+  const normalizedParity = ((weeksDiff % 2) + 2) % 2;
+
+  if (normalizedParity === 0) {
+    return studyCalendarSettings.startWeekVariant;
+  }
+  return studyCalendarSettings.startWeekVariant === "variant1" ? "variant2" : "variant1";
 };
 
 export const findNextMatchingDate = (

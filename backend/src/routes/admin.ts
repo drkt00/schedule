@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { getDb } from "../db.js";
 import { authenticateToken, requireAdminRole } from "../middleware/auth.js";
 import { WEEK_VARIANTS } from "../types.js";
-import type { AuthenticatedRequest, LessonType, Role } from "../types.js";
+import type { AuthenticatedRequest, LessonType, Role, WeekVariant } from "../types.js";
 import { recordAuditLog } from "../utils/audit.js";
 
 interface SubjectPayload {
@@ -40,8 +40,39 @@ interface ResetPasswordPayload {
   password?: string;
 }
 
+interface StudyCalendarSettingsPayload {
+  studyStartDate?: string;
+  startWeekVariant?: WeekVariant;
+}
+
 const VALID_LESSON_TYPES: LessonType[] = ["lecture", "seminar"];
 const VALID_ROLES: Role[] = ["admin", "dean", "teacher", "student"];
+const VALID_WEEK_VARIANTS = new Set<WeekVariant>(WEEK_VARIANTS);
+const DEFAULT_STUDY_START_DATE = "2025-09-01";
+const DEFAULT_START_WEEK_VARIANT: WeekVariant = "variant1";
+
+const normalizeStudyStartDate = (value: unknown): string | null => {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = new Date(`${trimmed}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return trimmed;
+};
+
+const normalizeStartWeekVariant = (value: unknown): WeekVariant | null => {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim() as WeekVariant;
+  return VALID_WEEK_VARIANTS.has(trimmed) ? trimmed : null;
+};
 
 const router = Router();
 
@@ -67,7 +98,8 @@ router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
       avgResolutionRow,
       autoFixRow,
       peakActivityRows,
-      measuredLoadRow
+      measuredLoadRow,
+      studyCalendarSettingsRow
     ] = await Promise.all([
       db.all(
         `SELECT id, name, defaultLessonType FROM subjects ORDER BY name COLLATE NOCASE ASC`
@@ -144,6 +176,11 @@ router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
         `SELECT AVG(CAST(json_extract(details, '$.durationMs') AS REAL)) AS avgMs
            FROM audit_logs
           WHERE entityType = 'schedule_page' AND action = 'load'`
+      ),
+      db.get<{ startDate: string; startWeekVariant: string }>(
+        `SELECT startDate, startWeekVariant
+           FROM study_calendar_settings
+          WHERE id = 1`
       )
     ]);
 
@@ -224,12 +261,68 @@ router.get("/overview", async (_req: AuthenticatedRequest, res: Response) => {
       peakActivity
     };
 
-    return res.json({ subjects, groups, subgroups, deans, teachers, students, analytics });
+    const scheduleSettings = {
+      studyStartDate:
+        normalizeStudyStartDate(studyCalendarSettingsRow?.startDate) ?? DEFAULT_STUDY_START_DATE,
+      startWeekVariant:
+        normalizeStartWeekVariant(studyCalendarSettingsRow?.startWeekVariant) ??
+        DEFAULT_START_WEEK_VARIANT
+    };
+
+    return res.json({
+      subjects,
+      groups,
+      subgroups,
+      deans,
+      teachers,
+      students,
+      analytics,
+      scheduleSettings
+    });
   } catch (error) {
     console.error("Admin overview error", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 });
+
+router.put(
+  "/schedule-settings",
+  async (req: AuthenticatedRequest<StudyCalendarSettingsPayload>, res: Response) => {
+    const studyStartDate = normalizeStudyStartDate(req.body?.studyStartDate);
+    const startWeekVariant = normalizeStartWeekVariant(req.body?.startWeekVariant);
+
+    if (!studyStartDate) {
+      return res.status(400).json({ message: "Некоректна дата початку навчання" });
+    }
+
+    if (!startWeekVariant) {
+      return res.status(400).json({ message: "Некоректний початковий варіант тижня" });
+    }
+
+    try {
+      const db = await getDb();
+      await db.run(
+        `INSERT INTO study_calendar_settings (id, startDate, startWeekVariant)
+         VALUES (1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           startDate = excluded.startDate,
+           startWeekVariant = excluded.startWeekVariant`,
+        studyStartDate,
+        startWeekVariant
+      );
+
+      await recordAuditLog(db, req.user, "update", "study_calendar_settings", "1", {
+        studyStartDate,
+        startWeekVariant
+      });
+
+      return res.json({ studyStartDate, startWeekVariant });
+    } catch (error) {
+      console.error("Study calendar settings update error", error);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+);
 
 router.get(
   "/logs",

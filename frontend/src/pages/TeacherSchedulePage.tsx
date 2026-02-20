@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import {
   createScheduleChangeRequest,
   fetchTeacherChangeRequests,
-  fetchTeacherSchedule
+  fetchTeacherSchedule,
+  updateTeacherLessonComment
 } from "../api/schedule";
 import { useAuthStore } from "../store/authStore";
 import PushSubscriptionBanner from "../components/PushSubscriptionBanner";
@@ -30,6 +31,7 @@ interface TeacherLesson {
   groupId: string;
   subject: string;
   classroom: string;
+  comment?: string | null;
   lessonType: LessonType;
   weekType: WeekVariant;
   dayOfWeek: number;
@@ -94,6 +96,7 @@ const flattenTeacherLessons = (entries: ScheduleEntry[], teacherId?: string): Te
           groupId: entry.groupId,
           subject: subgroup.subject,
           classroom: subgroup.classroom,
+          comment: entry.comment ?? null,
           lessonType: subgroup.lessonType,
           weekType: entry.weekType,
           dayOfWeek: entry.dayOfWeek,
@@ -111,6 +114,7 @@ const flattenTeacherLessons = (entries: ScheduleEntry[], teacherId?: string): Te
         groupId: entry.groupId,
         subject: entry.subject,
         classroom: entry.classroom,
+        comment: entry.comment ?? null,
         lessonType: entry.lessonType,
         weekType: entry.weekType,
         dayOfWeek: entry.dayOfWeek,
@@ -185,6 +189,9 @@ const TeacherSchedulePage = () => {
   const [requestError, setRequestError] = useState<string | null>(null);
   const [requestSubmitting, setRequestSubmitting] = useState(false);
   const [requestIsRemoval, setRequestIsRemoval] = useState<boolean>(false);
+  const [commentDraftBySchedule, setCommentDraftBySchedule] = useState<Record<number, string>>({});
+  const [commentSavingScheduleId, setCommentSavingScheduleId] = useState<number | null>(null);
+  const [commentError, setCommentError] = useState<string | null>(null);
   // panel replaced by tab view
 
   const loadSchedule = useCallback(async () => {
@@ -253,6 +260,22 @@ const TeacherSchedulePage = () => {
       record[lesson.weekType].push(lesson);
     });
     return record;
+  }, [lessons]);
+
+  useEffect(() => {
+    setCommentDraftBySchedule((prev) => {
+      const next: Record<number, string> = {};
+      lessons.forEach((lesson) => {
+        if (next[lesson.scheduleId] !== undefined) {
+          return;
+        }
+        next[lesson.scheduleId] =
+          prev[lesson.scheduleId] !== undefined
+            ? prev[lesson.scheduleId]
+            : lesson.comment ?? "";
+      });
+      return next;
+    });
   }, [lessons]);
 
   useEffect(() => {
@@ -457,6 +480,39 @@ const TeacherSchedulePage = () => {
     }
   };
 
+  const handleCommentChange = (scheduleId: number, value: string) => {
+    setCommentDraftBySchedule((prev) => ({ ...prev, [scheduleId]: value }));
+  };
+
+  const handleSaveComment = async (lesson: TeacherLesson) => {
+    const scheduleId = lesson.scheduleId;
+    const nextCommentRaw = commentDraftBySchedule[scheduleId] ?? "";
+
+    setCommentError(null);
+    if (nextCommentRaw.trim().length > 1000) {
+      setCommentError("Коментар не може перевищувати 1000 символів.");
+      return;
+    }
+
+    setCommentSavingScheduleId(scheduleId);
+    try {
+      const updated = await updateTeacherLessonComment(scheduleId, {
+        comment: nextCommentRaw.trim() ? nextCommentRaw : null
+      });
+      setEntries((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+      setCommentDraftBySchedule((prev) => ({
+        ...prev,
+        [scheduleId]: updated.comment ?? ""
+      }));
+      setStatusMessage("Коментар до пари збережено.");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Не вдалося зберегти коментар";
+      setCommentError(message);
+    } finally {
+      setCommentSavingScheduleId(null);
+    }
+  };
+
   const renderLessonDetails = (lesson: TeacherLesson) => {
     const slotIndex = getTimeSlotOrder(lesson.timeSlot) + 1;
     return (
@@ -472,8 +528,24 @@ const TeacherSchedulePage = () => {
           <h3>{lesson.subject}</h3>
           <p>{LESSON_TYPE_LABEL[lesson.lessonType]}</p>
           <p>Аудиторія: {lesson.classroom}</p>
+          <label className="teacher-lesson-card__comment-label">
+            Коментар для студентів
+            <textarea
+              value={commentDraftBySchedule[lesson.scheduleId] ?? ""}
+              onChange={(event) => handleCommentChange(lesson.scheduleId, event.target.value)}
+              rows={3}
+              placeholder="Наприклад: принести лабораторний зошит"
+            />
+          </label>
         </div>
         <div className="teacher-lesson-card__actions">
+          <button
+            className="btn btn--primary"
+            onClick={() => void handleSaveComment(lesson)}
+            disabled={commentSavingScheduleId === lesson.scheduleId}
+          >
+            {commentSavingScheduleId === lesson.scheduleId ? "Збереження..." : "Зберегти коментар"}
+          </button>
           <button className="btn btn--secondary" onClick={() => openRequestModal(lesson, false)}>Запропонувати зміну</button>
           <button className="btn btn--danger" onClick={() => openRequestModal(lesson, true)}>Зняти пару</button>
         </div>
@@ -552,6 +624,7 @@ const TeacherSchedulePage = () => {
       )}
 
   {statusMessage && <p className="status-message">{statusMessage}</p>}
+  {commentError && <p className="error-message">{commentError}</p>}
 
       <section className="teacher-controls">
         <div className="teacher-controls__group">
@@ -661,6 +734,7 @@ const TeacherSchedulePage = () => {
                                   {lesson.subgroupName && <span>({lesson.subgroupName})</span>}
                                   <span>{LESSON_TYPE_LABEL[lesson.lessonType]}</span>
                                   <span>Ауд. {lesson.classroom}</span>
+                                  {lesson.comment && <span>Коментар: {lesson.comment}</span>}
                                 </div>
                               ))
                             )}

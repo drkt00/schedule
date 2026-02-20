@@ -57,6 +57,7 @@ export interface ScheduleEntry {
   subject: string;
   teacherId: string;
   classroom: string;
+  comment?: string | null;
   dayOfWeek: number;
   timeSlot: TimeSlot;
   weekType: WeekVariant;

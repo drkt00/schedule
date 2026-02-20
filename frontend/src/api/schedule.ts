@@ -10,6 +10,7 @@ import type {
   ScheduleChangeRequest,
   ScheduleEntry,
   SchedulePayload,
+  UpdateLessonCommentPayload,
   TeacherSuggestion,
   TimeSlot,
   WeekVariant
@@ -128,5 +129,13 @@ export const rejectScheduleChangeRequest = async (
     `/schedule/change-requests/${id}/reject`,
     payload ?? {}
   );
+  return data;
+};
+
+export const updateTeacherLessonComment = async (
+  id: number,
+  payload: UpdateLessonCommentPayload
+) => {
+  const { data } = await api.patch<ScheduleEntry>(`/schedule/${id}/comment`, payload);
   return data;
 };
